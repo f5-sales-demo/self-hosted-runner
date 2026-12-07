@@ -3,6 +3,7 @@
   "source": "f5-sales-demo/docs-control/.github/config/self-hosted-runner-policy.json at 2026-10-05",
   "repositories": [
     "f5-sales-demo/administration",
+    "f5-sales-demo/ansible",
     "f5-sales-demo/api-protection",
     "f5-sales-demo/api-specs",
     "f5-sales-demo/api-specs-enriched",

@@ -210,7 +210,7 @@ rejected.
 The active CronJob runs at `20 5 * * *` in `America/Toronto` and uses a
 PEM-reading init container
 to validate exact App metadata,
-permissions, bot identity, and 46-repository selected scope. It hands a
+permissions, bot identity, and 47-repository selected scope. It hands a
 short-lived token through a
 memory-backed volume to the main container, which immediately unlinks it; the
 main container never
@@ -231,7 +231,7 @@ deployed filesystem contract; production probes exercise Rust with a
 representative prefilled
 download cache.
 
-All 46 governed repositories use zero release age for every update manager.
+All 47 governed repositories use zero release age for every update manager.
 Current stable releases are immediately eligible. Package updates have no
 historical uv or Babel/Rolldown holds; required review, passing CI and immutable
 artifact verification still apply. Qualify the current runtime and dependency

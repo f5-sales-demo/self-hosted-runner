@@ -2,6 +2,7 @@
   "schema_version": 1,
   "repositories": [
     "f5-sales-demo/administration",
+    "f5-sales-demo/ansible",
     "f5-sales-demo/api-protection",
     "f5-sales-demo/api-specs",
     "f5-sales-demo/api-specs-enriched",
