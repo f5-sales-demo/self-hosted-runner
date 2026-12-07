@@ -402,8 +402,91 @@ else:
             )
             self.assertEqual(0, result.returncode)
             profile = json.loads(output.read_text(encoding="utf-8"))
+            self.assertGreaterEqual(profile["sample_count"], 2)
             self.assertEqual(2 * 1024**3, profile["memory"]["limit_bytes"])
             self.assertEqual(0.0625, profile["memory"]["peak_limit_ratio"])
+
+    def test_closed_event_window_can_confirm_an_already_inspected_exit(self) -> None:
+        with preserved_directory() as directory:
+            root = Path(directory)
+            output = root / "profile.json"
+            command = self.command(root / "docker", output)
+            event_log = root / "stdout.private.log"
+            event_log.write_text(
+                json.dumps({"Action": "create", "id": CONTAINER_ID}) + "\n"
+            )
+            running = {
+                "Id": CONTAINER_ID,
+                "Created": "2026-11-27T00:00:00Z",
+                "Image": IMAGE_ID,
+                "State": {"Running": True, "Status": "running"},
+            }
+            exited = {
+                **running,
+                "State": {
+                    "Running": False,
+                    "Status": "exited",
+                    "ExitCode": 23,
+                    "FinishedAt": "2026-11-27T00:00:01Z",
+                },
+            }
+
+            def event_window_results():
+                yield {"status": "pending"}  # Readiness probe.
+                yield {"status": "pending"}  # Create event and initial inspection.
+                # The terminal event arrives as the capture closes, after the
+                # observer has bound the exited state to the selected container.
+                with event_log.open("a", encoding="utf-8") as stream:
+                    stream.write(
+                        json.dumps(
+                            {
+                                "Action": "die",
+                                "id": CONTAINER_ID,
+                                "Actor": {"Attributes": {"exitCode": "23"}},
+                            }
+                        )
+                        + "\n"
+                    )
+                yield {"status": "complete", "code": 0, "truncated": {}}
+
+            observation = mock.Mock(spec=CAPTURE.Observation)
+            observation.request = {
+                "startedMonotonic": 0.0,
+                "startedEpoch": 100.0,
+            }
+            observation.deadline = 10.0
+            observation.start.side_effect = [
+                root,
+                CAPTURE.ObservationIncomplete("observation_submission_closed"),
+            ]
+            observation.run.side_effect = [
+                json.dumps(
+                    {"Id": IMAGE_ID, "RepoDigests": ["example@" + DIGEST], "Size": 1}
+                ).encode(),
+                b"",
+                json.dumps(running).encode(),
+                b"{}",
+                json.dumps(exited).encode(),
+            ]
+            observation.cancel_requested.return_value = False
+            observation.close.return_value = True
+            observation.finish.side_effect = lambda _output, *, code, **kwargs: {
+                "code": code
+            }
+            with (
+                mock.patch.object(MODULE, "Observation", return_value=observation),
+                mock.patch.object(MODULE, "resume", side_effect=event_window_results()),
+                mock.patch.object(MODULE, "time") as clock,
+            ):
+                clock.monotonic.return_value = 0.0
+                clock.time.return_value = 100.0
+                self.assertEqual(0, MODULE.main(command[2:]))
+
+            observation.start.assert_called_once()
+            self.assertEqual(5, observation.run.call_count)
+            profile = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual("completed", profile["observer"]["result"])
+            self.assertEqual(23, profile["exit"]["code"])
 
     def test_ambiguity_fails_closed_with_valid_evidence(self) -> None:
         with preserved_directory() as directory:

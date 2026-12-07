@@ -427,8 +427,7 @@ class EventReader:
             image_reference,
             observation,
         )
-        self.since = observation.request["startedEpoch"]
-        self.until = self.since
+        self.until = observation.request["startedEpoch"]
         self.folder: Path | None = None
         self.offset = 0
         self.partial = b""
@@ -437,6 +436,7 @@ class EventReader:
         remaining = self.observation.deadline - time.monotonic()
         if remaining <= 0:
             raise ObservationIncomplete("original_event_deadline_expired")
+        since = self.until
         self.until = min(
             time.time() + 2,
             self.observation.request["startedEpoch"]
@@ -448,7 +448,7 @@ class EventReader:
                 self.docker,
                 "events",
                 "--since",
-                f"{self.since:.9f}",
+                f"{since:.9f}",
                 "--until",
                 f"{self.until:.9f}",
                 "--filter",
@@ -461,8 +461,12 @@ class EventReader:
         )
         self.offset, self.partial = 0, b""
 
-    def poll(self, *, renew=True) -> None:
+    def poll(self) -> bool:
+        """Read available events and report whether the window can be renewed."""
         assert self.folder is not None
+        result = resume(self.folder)
+        if result["status"] == "unresolved":
+            raise ObservationIncomplete(result["reason"])
         path = self.folder / "stdout.private.log"
         if path.exists():
             with path.open("rb") as stream:
@@ -476,21 +480,16 @@ class EventReader:
                 if not isinstance(payload, dict):
                     raise ObservationIncomplete("event_not_object")
                 self.events.put_nowait(payload)
-        result = resume(self.folder)
-        if result["status"] == "unresolved":
-            raise ObservationIncomplete(result["reason"])
         if result["status"] == "complete":
             if result["code"] != 0 or any(result["truncated"].values()) or self.partial:
                 raise ObservationIncomplete("event_capture_incomplete")
-            if (
-                renew
-                and self.until
+            return (
+                self.until
                 < self.observation.request["startedEpoch"]
                 + self.observation.deadline
                 - self.observation.request["startedMonotonic"]
-            ):
-                self.since = self.until
-                self.start()
+            )
+        return False
 
 
 def safe_metadata(args: argparse.Namespace) -> dict[str, str | None]:
@@ -866,7 +865,7 @@ def main(argv: list[str] | None = None) -> int:
                     "observer_cancel_requested",
                 )
                 break
-            reader.poll()
+            renew_event_window = reader.poll()
             while True:
                 try:
                     event = reader.events.get_nowait()
@@ -914,7 +913,13 @@ def main(argv: list[str] | None = None) -> int:
                     value = attributes.get("exitCode")
                     if isinstance(value, str) and value.isdigit():
                         exit_code = int(value)
+                        if state_exit is not None and exit_code != state_exit:
+                            raise ObservationIncomplete(
+                                "container_exit_evidence_conflicts"
+                            )
 
+            if observer_result == "ambiguous":
+                break
             if selected_id and exit_code is None:
                 try:
                     stats = run_json(
@@ -963,7 +968,7 @@ def main(argv: list[str] | None = None) -> int:
                     block_write = max(block_write, block_out)
                     pids_peak = max(pids_peak or 0, pids)
                     last_sample = now
-            if selected_id:
+            if selected_id and not (die_observed and state_exit is not None):
                 details = run_json(
                     args.docker,
                     ["container", "inspect", "--format", "{{json .}}", selected_id],
@@ -991,6 +996,10 @@ def main(argv: list[str] | None = None) -> int:
                     oom = oom or state.get("OOMKilled") is True
                     if wait_observed_at is None:
                         wait_observed_at = time.monotonic()
+            if stop_requested or observation.cancel_requested():
+                observer_result = "cancelled"
+                observer_detail = "observer_cancel_requested"
+                break
             if state_exit is not None and wait_observed_at is not None:
                 drained = die_observed or time.monotonic() - wait_observed_at >= 1.0
                 if exit_code is not None and drained:
@@ -998,11 +1007,9 @@ def main(argv: list[str] | None = None) -> int:
                     observer_detail = "container_exit_observed"
                     return_code = 0
                     break
-            if stop_requested or observation.cancel_requested():
-                if observer_result != "ambiguous":
-                    observer_result = "cancelled"
-                    observer_detail = "observer_cancel_requested"
-                break
+            # Process the current window's exit evidence before opening another.
+            if renew_event_window:
+                reader.start()
             time.sleep(args.interval)
         else:
             observer_result = "timed_out"
