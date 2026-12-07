@@ -1,0 +1,24 @@
+{
+  "arc": {
+    "from_version": "0.14.2",
+    "to_version": "0.15.1",
+    "expected_changed_crds": 4,
+    "oci_repository": "oci://ghcr.io/actions/actions-runner-controller-charts",
+    "new_controller_oci_digest": "sha256:c2497a6dedaaa723322abfe9ea2f5a81b9b8fbb90b38e45d7835b6c7629a3aae",
+    "new_runner_oci_digest": "sha256:2ae7e43db61047aa3c4182e73c8f58ace35e796fa07d41b64fb3c39e81e1f365",
+    "new_controller_postrenderer": "arc-controller-image"
+  },
+  "helm": {
+    "version": "4.3.2",
+    "platform": "linux-amd64",
+    "archive_url": "https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz",
+    "archive_sha256": "d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983",
+    "signature_url": "https://github.com/helm/helm/releases/download/v4.3.2/helm-v4.3.2-linux-amd64.tar.gz.asc",
+    "signer_fingerprint": "208DD36ED5BB3745A16743A4C7C6FBB5B91C1155"
+  },
+  "kind": {
+    "version": "0.33.0",
+    "release_url": "https://github.com/kubernetes-sigs/kind/releases/tag/v0.33.0",
+    "node_image": "kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0"
+  }
+}
