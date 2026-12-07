@@ -38,7 +38,7 @@ direct installers, or privileged package installation. Lockfile installs remain
 job-local and are reported as informational.
 
 Migrate managed workflow templates first, then remaining governed repositories
-in reviewable batches. Do not call the fleet complete until all 46 audit clean
+in reviewable batches. Do not call the fleet complete until all 47 audit clean
 and their required checks are green.
 
 ## ARC capacity and compute rollout
@@ -100,7 +100,7 @@ latency are stable again.
    disabled and exactly
    checks-write, commit-statuses-write, metadata-read, contents-write,
    pull-requests-write, and
-   workflows-write, then selects the exact 46-repository catalog. Checks and
+   workflows-write, then selects the exact 47-repository catalog. Checks and
    commit statuses are
    required for observed-CI gates. The token init helper verifies App metadata,
    permissions, selected scope, bot identity, token lifetime, and repository
@@ -152,7 +152,7 @@ latency are stable again.
    with
    `20 5 * * *` restored. Do not create the proof Job manually. The Job must
    exercise npm and
-   GitHub Actions across all 46 repositories without repository overrides; logs
+   GitHub Actions across all 47 repositories without repository overrides; logs
    must contain the
    exact scope receipt and no token/key material. Renovate observes passing
    pull-request checks

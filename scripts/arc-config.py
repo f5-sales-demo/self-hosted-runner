@@ -89,6 +89,7 @@ MANAGED_COHORT = {
         "starlight-mega-menu",
         "statistics",
         "prompt-charity",
+        "ansible",
         "gitops",
         "certificate-management",
         "blindfold-contract",
@@ -385,12 +386,12 @@ def validate_complete_config_set(paths: list[Path], repository_root: Path):
     expected = {
         f"https://github.com/{repository}" for repository in catalog["repositories"]
     }
-    if len(expected) != 46 or any(
+    if len(expected) != 47 or any(
         not repository.startswith("https://github.com/f5-sales-demo/")
         for repository in expected
     ):
         raise ConfigError(
-            "governed repository catalog must contain exactly 46 unique f5-sales-demo repositories"
+            "governed repository catalog must contain exactly 47 unique f5-sales-demo repositories"
         )
     if observed != expected:
         raise ConfigError(
