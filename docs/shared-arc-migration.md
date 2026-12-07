@@ -1,12 +1,144 @@
 # Shared ARC migration for issue #289
 
-This checkout implements a read-only survey and deterministic phase checks for
-the 0.14.2 to 0.15.1 migration. The CLI enables `inspect`. It refuses
-`snapshot`, `drain`, `teardown`, `reinstall`, `verify`, `resume`, and
-`rollback` before running any external command. The existing ordinary deployment
-guard still rejects the cross-minor transition.
+The 0.14.2 to 0.15.1 migration has a local synthetic rehearsal and a separate
+connected read-only survey. The connected `scripts/arc-migrate.py` enables
+`inspect` and refuses `snapshot`, `drain`, `teardown`, `reinstall`, `verify`,
+`resume`, and `rollback` before running external commands. The ordinary
+deployment guard rejects the cross-minor transition.
 
-## Read-only survey
+## Executable offline rehearsal
+
+Run from the checkout with Python 3 on Linux and a local filesystem supporting
+directory locks and durable atomic rename. No service access, credentials,
+maintenance window, or admission hold is needed for this local model. The
+companion uses the standard library and reads two source-local dependencies.
+It checks the exact reviewed definitions in `scripts/arc-migrate.py` against
+a pinned digest before compiling the JSON, CRD comparison, drain, upgrade,
+and recovery helpers. The connected module's imports and CLI never run in
+the rehearsal. The companion reads the ARC versions and expected CRD change
+count from `arc/migration-toolchain.json`. The manifest seals both dependency
+files and the companion source.
+
+```sh
+arc_offline() {
+  python3 -I -B scripts/arc-offline-rehearsal.py "$@"
+}
+scratch_parent=$(mktemp -d "${ARC_OFFLINE_TASK_DIR:-${TMPDIR:-/tmp}}/arc-offline.XXXXXXXX")
+arc_offline rehearse --root "$scratch_parent/example-full"
+```
+
+Set `ARC_OFFLINE_TASK_DIR` to the designated scratch parent when working under a
+task-specific path restriction. Use an absolute path with real directory
+components. The immediate parent must belong to the effective user and have
+mode `0700`. `inspect` and `rehearse` create a fresh `example-*` directory with
+mode `0700` and refuse any pre-existing path. Subsequent phases reopen that
+exact root. Data files have mode `0600`. The companion accepts only its two
+built-in fixtures and uses fixed filenames inside the root.
+
+The default fixture has the docs-control pilot roles `socketless` and
+`container-build`, plus three non-pilots in two ordered batches. All modeled
+release, controller, job, and schema identities use `example-*` placeholders.
+The five runner limits are deliberately varied, including nonzero original
+minimums. One job starts queued and one starts running. The normal fixture
+drains in 90 virtual seconds. Each version has four synthetic CRD identities.
+Upgrade keeps every original cap, installs runners with zero minimums, verifies
+both synthetic pilots before the first non-pilot batch, and verifies each batch
+before the next. `resume` restores all original limits after synthetic fleet
+verification. `rollback` restores original limits, identities, and old versions.
+
+`rehearse` executes the whole upgrade and resume, reopening the durable
+checkpoint at all four interruption points. It recovers the old version
+separately from each point and exercises a drain that aborts at 3,600 virtual
+seconds after 120 polls. The abort leaves the snapshot checkpoint intact.
+Successful attempts are removed. The only retained file is
+`example-full/summary.json`, a sealed synthetic receipt with the original runner
+limits and identities, per-case comparisons with the original configuration
+and versions, receipt counts, source and fixture digests, synthetic owner,
+purpose, and release condition. Keep it until local source review is complete.
+A failed attempt retains its local checkpoint for
+diagnosis. Every JSON result identifies the mode as `offline-synthetic` and sets
+`live_acceptance` to `false`.
+
+### Run the phases individually
+
+```sh
+run="$scratch_parent/example-upgrade"
+arc_offline inspect   --root "$run"
+arc_offline snapshot  --root "$run"
+arc_offline drain     --root "$run"
+arc_offline teardown  --root "$run"
+arc_offline reinstall --root "$run"
+arc_offline verify    --root "$run"
+arc_offline reinstall --root "$run"
+arc_offline verify    --root "$run"
+arc_offline reinstall --root "$run"
+arc_offline verify    --root "$run"
+arc_offline resume    --root "$run"
+```
+
+The phase result reports `next_phase`, the receipt count, and the current
+interruption boundary when applicable. The consecutive reinstall and verify
+pairs cover the pilots and then the two non-pilot batches. The final verify
+also verifies the modeled fleet. A completed `resume` can be repeated without
+new receipts or repeated steps.
+
+Each individual run stores `manifest.json`, `snapshot.json`, `receipts.json`,
+and `state.json`. The snapshot seals the full original synthetic inventory.
+The checkpoint binds the selected root and ownership epoch, source, fixture,
+phase receipts, and modeled state. Each receipt records a single ordered step.
+The receipt log is atomically committed before state. If interrupted between
+these writes, rerun the interrupted phase with the same root and options. The
+companion verifies the snapshot and state seals and replays the journal. A
+valid phase request reconciles a state exactly one receipt behind, discards
+any partial write consistent with that checkpoint, and continues from the
+committed step. After both files commit, continue with the next phase in the
+sequence or request rollback at a recorded interruption boundary. An incomplete
+`inspect` without a durable initial log requires a fresh root. The local
+lock coordinates cooperating processes. The seals are unkeyed integrity
+checks and depend on the operator's control of the scratch directory.
+
+### Recover from each interruption
+
+```sh
+for boundary in runners-removed controller-removed crds-removed crds-replaced; do
+  recovery="$scratch_parent/example-$boundary"
+  arc_offline inspect --root "$recovery" || break
+  arc_offline snapshot --root "$recovery" || break
+  arc_offline drain --root "$recovery" || break
+  if [ "$boundary" = crds-replaced ]; then
+    arc_offline teardown --root "$recovery" || break
+    arc_offline reinstall --root "$recovery" --stop-after crds-replaced || break
+  else
+    arc_offline teardown --root "$recovery" --stop-after "$boundary" || break
+  fi
+  arc_offline rollback --root "$recovery" || break
+done
+```
+
+Retry an interrupted `rollback` with the same root. It uses the recorded
+boundary to determine which old resources need reinstalling. To observe the
+bounded drain failure directly, select the timeout fixture in a fresh root.
+
+```sh
+timeout_run="$scratch_parent/example-timeout"
+arc_offline inspect --root "$timeout_run" --scenario drain-timeout
+arc_offline snapshot --root "$timeout_run"
+arc_offline drain --root "$timeout_run"
+```
+
+The last command exits with status 2. Manual runs retain their four checkpoint
+files for inspection. Dispose of those task-owned roots after reviewing them.
+
+## Future isolated Kubernetes CRD integration
+
+An isolated Kubernetes exercise still needs the reviewed and pinned old and
+new charts, the pinned Helm archive, and a task-owned Kubernetes 1.35.8
+environment using kind 0.33.0. That exercise must test actual CRD schema
+defaulting and replacement, object and finalizer cleanup, chart installation,
+and recovery at the four interruption points. The offline model operates on
+JSON records, so its results establish source readiness only.
+
+## Connected read-only survey
 
 From a clean checkout at the reviewed feature SHA, an authorized operator can
 supply these paths on Ubuntu amd64.
@@ -28,12 +160,12 @@ exact reviewed feature SHA for a real survey.
 
 ```json
 {
-  "account": "123456789012",
+  "account": "000000000000",
   "region": "us-east-1",
-  "cluster": "synthetic",
-  "arn": "arn:aws:eks:us-east-1:123456789012:cluster/synthetic",
+  "cluster": "example-cluster",
+  "arn": "arn:aws:eks:us-east-1:000000000000:cluster/example-cluster",
   "uid": "864f9f55-12bc-452b-a74c-81c0903f0bc7",
-  "context": "synthetic-context",
+  "context": "example-context",
   "kubernetes": "1.35",
   "source_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 }
@@ -62,12 +194,12 @@ the exact GitHub App installation or consumer coverage, or prove a controller
 tag's immutable image identity. Those facts require independent evidence.
 The survey does not request Secret objects or execute Helm release commands.
 
-## Evidence required to enable phases
+## Evidence required for connected acceptance
 
 | Gate | Required evidence and remaining implementation |
 | --- | --- |
 | Inventory and recovery snapshot | A supported source for paginated release identity, chart and revision state across all namespaces, including orphaned, historical and pending releases. It must provide a complete, recoverable, credential-free configuration for each release, including historical release values and App installation scope. Define how the approved Helm operations can use their internal release storage without exporting storage Secrets. Validate supported fields and render the recovered old and new values to compare them with live workloads. |
-| Canonical private bundle | Seal the independently reviewed input inventory, recovery values, chart archives, schemas, images, source and tool digests into one operator-owned bundle. Use a `0700` directory and a `0600` file for private shared ARC recovery. Record the acceptance receipt, expiry 30 days after acceptance, and the release condition. Keep the release condition unmet until acceptance and authorized removal of the admission hold. This checkout does not write a bundle or assign an acceptance timestamp. |
+| Canonical private bundle | Seal the independently reviewed input inventory, recovery values, chart archives, schemas, images, source and tool digests into one operator-owned bundle. Use a `0700` directory and a `0600` file for private shared ARC recovery. Record the acceptance receipt, expiry 30 days after acceptance, and the release condition. Keep the release condition unmet until acceptance and authorized removal of the admission hold. A connected bundle and acceptance timestamp are still pending. |
 | Artifacts and rehearsal | Obtain independently reviewed old OCI manifest pins and both old chart archives. Match new archives to the maintained OCI pins. Compare full old and new CRD inventories extracted from those exact archives, check the expected four changes, and reconcile API-defaulted schemas against the live group. Qualify the checksum and signature check on the actual Ubuntu Helm archive. Rehearse on task-owned kind 0.33.0 using the explicit Kubernetes 1.35.8 image in the toolchain file. Qualify interruption after runner removal, controller removal, CRD removal, and replacement. Keep credentials out of staging and remove owned rehearsal resources after use. |
 | Maintenance, admission and ownership | Obtain the operator's maintenance window and a reviewed hold with exact consumer coverage throughout that window. Establish a trusted issuer and verification method for the window, hold, rehearsal, phase and acceptance receipts. Establish a target-scoped exclusive ownership mechanism honored by all migration and deployment writers. A local lock or an unsigned receipt cannot establish that guarantee. |
 | Drain and teardown | Establish authoritative coverage for queued and running jobs and GitHub scale-set and runner registrations, including historical App scopes. Bind those reads and ARC workload readback to every checkpoint. Let jobs finish and abort if quiet cannot be proved in 60 minutes. The modeled sequence removes runner installations first, verifies cleanup, removes the controller, and requires the full ARC group to be empty before CRD removal. |
@@ -81,29 +213,13 @@ cleanup. The modeled plan uses the verified group inventory for removal and the
 target chart's inventory for installation. Neither list is inferred from a
 fixed set of names. [GitHub ARC upgrade procedure](https://docs.github.com/en/actions/how-tos/manage-runners/use-actions-runner-controller/deploy-runner-scale-sets#upgrading-arc)
 
-Upgrade installs use the original maximum and a temporary zero minimum in the
-model. Resume restores each recorded original minimum and maximum after fleet
-acceptance. Recovery plans use original values on the old charts. Existing
-authentication and pull Secret references are retained. New controller
-rendering must reuse the existing `arc-controller-image` postrenderer.
+Connected implementation must preserve authentication and pull Secret
+references. New controller rendering must reuse the existing
+`arc-controller-image` postrenderer.
 [ARC 0.15.1 release](https://github.com/actions/actions-runner-controller/releases/tag/gha-runner-scale-set-0.15.1)
 [Kind 0.33.0 release and Kubernetes 1.35.8 node image](https://github.com/kubernetes-sigs/kind/releases/tag/v0.33.0)
 
-## Development result
-
-- `scripts/arc-migrate.py` adds the survey, offline artifact checks, and
-  deterministic phase and recovery checks.
-- `tests/test_arc_migrate.py` exercises the source contract with mocked commands
-  and synthetic evidence. The normal verification workflow already discovers
-  `test_*.py`, so no workflow registration change was needed.
-- `arc/migration-toolchain.json` records the public release pins.
-- `docs/shared-arc-migration.md` records the interface, source results, and
-  remaining acceptance gates.
-
-The focused unittest run covered `tests.test_arc_migrate`,
-`tests.test_arc_config`, and `tests.test_arc_release_preflight`. All 37 tests
-passed, including 14 migration tests and 23 existing tests. Ruff lint and format
-checks, JSON validation, and Git whitespace checks passed. The target was never
-contacted during development. Real artifact qualification, rehearsal,
-maintenance approval, live pilots, fleet acceptance, tested recovery, and
-protected-head checks remain pending.
+The connected acceptance gates remain pending. The synthetic job and probe
+results provide no evidence about real ARC jobs, GitHub runner registration,
+credentials, image isolation, caches, or fleet behavior. Docs-control retains
+ownership of its connected profile policy and pilot acceptance.
