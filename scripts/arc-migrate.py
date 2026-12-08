@@ -26,6 +26,8 @@ OLD = TOOLCHAIN["arc"]["from_version"]
 NEW = TOOLCHAIN["arc"]["to_version"]
 CONTROLLER_CHART = "gha-runner-scale-set-controller"
 RUNNER_CHART = "gha-runner-scale-set"
+CONTROLLER_WORKLOAD_LABEL = "gha-rs-controller"
+RUNNER_WORKLOAD_LABEL = "gha-rs"
 NAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 SCOPE = re.compile(
     r"https://github\.com/(?:enterprises/)?[A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)?"
@@ -684,7 +686,7 @@ def pod_projection(template, *, tagged=False):
 
 def inspect_runner(item, maintained):
     meta = item["metadata"]
-    key = release_key(meta, RUNNER_CHART)
+    key = release_key(meta, RUNNER_WORKLOAD_LABEL)
     spec = item["spec"]
     require(
         isinstance(spec, dict) and spec.keys() <= RUNNER_FIELDS,
@@ -773,12 +775,12 @@ def inspect_arc(kube):
             "deployments.apps",
             "--all-namespaces",
             "--selector",
-            "app.kubernetes.io/name=gha-runner-scale-set-controller",
+            f"app.kubernetes.io/part-of={CONTROLLER_WORKLOAD_LABEL}",
         )
     )
     require(len(deployments) == 1, "expected exactly one observed ARC controller")
     controller = deployments[0]
-    key = release_key(controller["metadata"], CONTROLLER_CHART)
+    key = release_key(controller["metadata"], CONTROLLER_WORKLOAD_LABEL)
     controller_pod = pod_projection(controller["spec"]["template"], tagged=True)
     require(
         controller_pod["images"].get("containers/manager"),

@@ -153,7 +153,7 @@ class ArcMigrationTest(unittest.TestCase):
             "metadata": {
                 "name": "synthetic-scale-set",
                 "namespace": "example-historical",
-                "labels": {"helm.sh/chart": "gha-runner-scale-set-0.14.2"},
+                "labels": {"helm.sh/chart": "gha-rs-0.14.2"},
                 "annotations": {
                     "meta.helm.sh/release-name": "legacy",
                     "meta.helm.sh/release-namespace": "example-historical",
@@ -184,7 +184,7 @@ class ArcMigrationTest(unittest.TestCase):
         controller = {
             "metadata": {
                 "namespace": "example-controllers",
-                "labels": {"helm.sh/chart": "gha-runner-scale-set-controller-0.14.2"},
+                "labels": {"helm.sh/chart": "gha-rs-controller-0.14.2"},
                 "annotations": {
                     "meta.helm.sh/release-name": "controller",
                     "meta.helm.sh/release-namespace": "example-controllers",
