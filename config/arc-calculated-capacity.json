@@ -262,6 +262,10 @@
     "https://github.com/f5-sales-demo/ansible": {
       "socketless": 3,
       "container-build": 1
+    },
+    "https://github.com/f5-sales-demo/order-of-operations": {
+      "socketless": 3,
+      "container-build": 1
     }
   },
   "demand_policy": {
