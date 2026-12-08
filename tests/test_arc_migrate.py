@@ -19,6 +19,11 @@ SPEC = importlib.util.spec_from_file_location(
 migration = importlib.util.module_from_spec(SPEC)
 
 
+def signature_status(signer, primary=None):
+    record = f"[GNUPG:] VALIDSIG {signer} 2026-12-01 1796083200 0 4 0 1 8 00"
+    return record if primary is None else record + " " + primary
+
+
 class ArcMigrationTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -47,7 +52,7 @@ class ArcMigrationTest(unittest.TestCase):
                 "max": 3,
                 "identity": migration.digest(key),
                 "values": migration.digest([key, "original values"]),
-                "consumers": ["synthetic-consumer"],
+                "consumers": ["github-repository:100"],
             }
             for key in [*self.pilots, self.historical]
         }
@@ -291,8 +296,11 @@ class ArcMigrationTest(unittest.TestCase):
             )
             for status in (
                 "",
-                "[GNUPG:] VALIDSIG " + "B" * 40,
+                signature_status("B" * 40),
                 "[GNUPG:] BADSIG " + signer,
+                "[GNUPG:] VALIDSIG " + signer,
+                signature_status(signer).removesuffix("00") + "01",
+                signature_status(signer) + "\n[GNUPG:] REVKEYSIG " + signer,
             ):
                 with self.subTest(status=status):
                     with self.assertRaises(migration.Blocked):
@@ -304,7 +312,7 @@ class ArcMigrationTest(unittest.TestCase):
                             pin,
                             Mock(return_value=status),
                         )
-            verified = Mock(return_value="[GNUPG:] VALIDSIG " + signer)
+            verified = Mock(return_value=signature_status("B" * 40, signer))
             self.assertEqual(
                 migration.verify_helm(helm, package, signature, keyring, pin, verified),
                 hashlib.sha256(b"synthetic-helm").hexdigest(),
@@ -325,6 +333,15 @@ class ArcMigrationTest(unittest.TestCase):
             helm.write_bytes(b"replacement")
             with self.assertRaises(migration.Blocked):
                 migration.verify_helm(helm, package, signature, keyring, pin, verified)
+            scratch = root / "stage"
+            scratch.mkdir(mode=0o700)
+            with self.assertRaisesRegex(
+                migration.Blocked, "changed after verification"
+            ):
+                migration.stage_helm(
+                    helm, hashlib.sha256(b"synthetic-helm").hexdigest(), scratch
+                )
+            self.assertFalse((scratch / "helm").exists())
             package.write_bytes(b"replacement")
             verified.reset_mock()
             with self.assertRaises(migration.Blocked):
@@ -431,34 +448,95 @@ class ArcMigrationTest(unittest.TestCase):
                     invalid["artifacts"],
                 )
 
-    def test_receipts_require_current_window_exact_hold_and_rehearsal(self):
-        consumers = {"synthetic-consumer"}
-        receipts = {
-            "window": {"seal": self.seal, "start": 10, "end": 3600},
-            "hold": {
-                "seal": self.seal,
-                "start": 10,
-                "end": 3600,
-                "consumers": ["synthetic-consumer"],
-            },
-            "rehearsal": {
-                "seal": self.seal,
-                "interruptions": list(migration.INTERRUPTIONS),
-            },
+    def test_hold_requires_pinned_signature_exact_fleet_coverage_and_expiry(self):
+        self.runners[self.historical]["consumers"] = ["github-repository:200"]
+        census = {key: row["consumers"] for key, row in self.runners.items()}
+        hold = {
+            "kind": "arc-admission-hold-v1",
+            "seal": migration.digest(self.manifest),
+            "start": 10,
+            "end": 20,
+            "consumers": census,
         }
-        migration.check_receipts(receipts, self.seal, consumers, 11)
-        for field in receipts:
-            with self.subTest(field=field):
+        signer = "A" * 40
+        with tempfile.TemporaryDirectory() as directory:
+            signature = Path(directory) / "hold.sig"
+            keyring = Path(directory) / "keyring.gpg"
+            signature.touch()
+            keyring.touch()
+
+            def verify(receipt, observed_census=None):
+                return migration.verify_admission_hold(
+                    migration.canonical(receipt),
+                    signature,
+                    keyring,
+                    self.manifest,
+                    census if observed_census is None else observed_census,
+                )
+
+            with patch.object(migration, "run") as gpgv:
+                with self.assertRaisesRegex(migration.Blocked, "no reviewed"):
+                    verify(hold)
+                gpgv.assert_not_called()
+            with (
+                patch.dict(
+                    migration.TOOLCHAIN, {"admission": {"signer_fingerprint": signer}}
+                ),
+                patch.object(
+                    migration, "run", return_value=signature_status(signer)
+                ) as gpgv,
+                patch.object(migration.time, "time", return_value=10) as clock,
+            ):
+                self.assertEqual(verify(hold), 20)
+                self.assertEqual(
+                    gpgv.call_args.kwargs["input_data"], migration.canonical(hold)
+                )
+                for invalid in (
+                    {**hold, "seal": "b" * 64},
+                    {**hold, "start": 11},
+                    {**hold, "end": 10},
+                    {**hold, "start": True},
+                    {**hold, "kind": "offline-synthetic"},
+                    {**hold, "consumers": {key: census[key] for key in self.pilots}},
+                    {
+                        **hold,
+                        "consumers": {
+                            **census,
+                            self.historical: ["github-repository:100"],
+                        },
+                    },
+                    {
+                        **hold,
+                        "consumers": {
+                            **census,
+                            self.historical: census[self.historical] * 2,
+                        },
+                    },
+                    {
+                        **hold,
+                        "consumers": {
+                            **census,
+                            "foreign/release": ["github-repository:100"],
+                        },
+                    },
+                ):
+                    with (
+                        self.subTest(hold=invalid),
+                        self.assertRaises(migration.Blocked),
+                    ):
+                        verify(invalid)
                 with self.assertRaises(migration.Blocked):
-                    migration.check_receipts(
-                        {**receipts, field: {}}, self.seal, consumers, 11
-                    )
-        with self.assertRaises(migration.Blocked):
-            migration.check_receipts(
-                receipts, self.seal, consumers | {"historical-consumer"}, 11
-            )
-        with self.assertRaises(migration.Blocked):
-            migration.check_receipts(receipts, self.seal, consumers, 3600)
+                    verify(hold, {key: census[key] for key in self.pilots})
+                clock.return_value = 20
+                with self.assertRaisesRegex(migration.Blocked, "expired"):
+                    verify(hold)
+                clock.return_value = 11
+                gpgv.return_value = signature_status("B" * 40)
+                with self.assertRaisesRegex(migration.Blocked, "pinned signer"):
+                    verify(hold)
+                gpgv.return_value = ""
+                with self.assertRaisesRegex(migration.Blocked, "signature"):
+                    verify(hold)
 
     def test_drain_uses_both_sources_and_aborts_at_one_hour(self):
         clock = Mock(side_effect=[0, 0, 30, 30, 3600])
@@ -484,6 +562,128 @@ class ArcMigrationTest(unittest.TestCase):
             migration.wait_for_quiet(
                 lambda budget: {"queued": 0, "running": 0}, lambda: 0, Mock()
             )
+
+    def test_hold_does_not_replace_independent_rehearsal_coverage(self):
+        rehearsal = {"seal": self.seal, "interruptions": list(migration.INTERRUPTIONS)}
+        migration.check_rehearsal(rehearsal, self.seal)
+        with self.assertRaisesRegex(migration.Blocked, "reviewed rehearsal"):
+            migration.check_rehearsal(
+                {**rehearsal, "interruptions": rehearsal["interruptions"][:-1]},
+                self.seal,
+            )
+
+    def test_helm_metadata_uses_isolated_read_only_command(self):
+        helm = Path("/scratch/helm")
+        kubeconfig = Path("/explicit/kubeconfig")
+        row = {
+            "namespace": "example-historical",
+            "name": "legacy",
+            "revision": "2",
+            "chart": "gha-runner-scale-set-0.14.2",
+            "status": "deployed",
+            "app_version": "ignored",
+        }
+        with patch.object(migration, "run", return_value=[row]) as command:
+            self.assertEqual(
+                migration.helm_release_metadata(
+                    helm, kubeconfig, self.target["context"]
+                ),
+                {self.historical: (row["chart"], "deployed", "2")},
+            )
+            command.assert_called_once_with(
+                [
+                    str(helm),
+                    "list",
+                    "--kubeconfig",
+                    str(kubeconfig),
+                    "--kube-context",
+                    self.target["context"],
+                    "--all-namespaces",
+                    "--max",
+                    "0",
+                    "--output",
+                    "json",
+                ],
+                helm_home=Path("/scratch/helm-home"),
+            )
+            for rows in (None, [row, row], [{**row, "revision": "0"}]):
+                with self.subTest(rows=rows), self.assertRaises(migration.Blocked):
+                    command.return_value = rows
+                    migration.helm_release_metadata(
+                        helm, kubeconfig, self.target["context"]
+                    )
+
+    def test_helm_command_ignores_inherited_target_driver_and_plugins(self):
+        with patch.dict(
+            migration.os.environ,
+            {
+                "HELM_KUBEAPISERVER": "https://foreign.example",
+                "HELM_DRIVER": "memory",
+                "HELM_KUBECONTEXT": "foreign",
+                "HELM_KUBEINSECURE_SKIP_TLS_VERIFY": "true",
+                "HELM_PLUGINS": "/foreign/plugins",
+                "HELM_DEBUG": "1",
+            },
+        ):
+            self.external.side_effect = None
+            self.external.return_value = subprocess.CompletedProcess([], 0, b"[]", b"")
+            migration.run(
+                ["/scratch/helm", "list"], helm_home=Path("/scratch/helm-home")
+            )
+        kwargs = self.external.call_args.kwargs
+        self.assertTrue(kwargs["capture_output"])
+        self.assertEqual(
+            {
+                key: value
+                for key, value in kwargs["env"].items()
+                if key.startswith("HELM_")
+            },
+            {
+                "HELM_DRIVER": "secret",
+                "HELM_NO_PLUGINS": "1",
+                "HELM_CACHE_HOME": "/scratch/helm-home/cache",
+                "HELM_CONFIG_HOME": "/scratch/helm-home/config",
+                "HELM_DATA_HOME": "/scratch/helm-home/data",
+            },
+        )
+
+    def test_helm_inventory_requires_deployed_exact_versions_including_historical(self):
+        controller = self.manifest["controller"]
+        inventory = {"controller": {controller: {}}, "runners": self.runners}
+        releases = dict.fromkeys(
+            self.runners, ("gha-runner-scale-set-0.14.2", "deployed", "1")
+        )
+        releases[controller] = (
+            "gha-runner-scale-set-controller-0.14.2",
+            "deployed",
+            "3",
+        )
+        self.assertEqual(
+            migration.match_helm_inventory(
+                {**releases, "other/other": ("other-1", "pending-install", "1")},
+                inventory,
+            ),
+            releases,
+        )
+        for rows in (
+            {key: value for key, value in releases.items() if key != self.historical},
+            {**releases, "older/orphan": releases[self.historical]},
+            {
+                **releases,
+                self.historical: (
+                    "gha-runner-scale-set-0.14.2",
+                    "pending-upgrade",
+                    "2",
+                ),
+            },
+            {**releases, self.historical: ("foreign-0.14.2", "deployed", "1")},
+            {
+                **releases,
+                controller: ("gha-runner-scale-set-controller-0.15.1", "deployed", "4"),
+            },
+        ):
+            with self.subTest(rows=rows), self.assertRaises(migration.Blocked):
+                migration.match_helm_inventory(rows, inventory)
 
     def test_order_pilots_batches_and_original_caps(self):
         plan = migration.upgrade_plan(self.manifest)
@@ -670,6 +870,7 @@ class ArcMigrationTest(unittest.TestCase):
             target.write_text(json.dumps(self.target))
             target.chmod(0o600)
             kubeconfig.touch(mode=0o600)
+            (root / "helm").write_bytes(b"synthetic-helm")
             argv = [
                 "inspect",
                 "--target",
@@ -693,16 +894,36 @@ class ArcMigrationTest(unittest.TestCase):
                 "maintained_not_observed": [],
                 "crds": self.old,
             }
+            releases = {
+                "example/manager": (
+                    "gha-runner-scale-set-controller-0.14.2",
+                    "deployed",
+                    "1",
+                ),
+                self.historical: ("gha-runner-scale-set-0.14.2", "deployed", "1"),
+            }
             with (
-                patch.object(migration, "verify_helm") as verify,
+                patch.object(
+                    migration,
+                    "verify_helm",
+                    return_value=hashlib.sha256(b"synthetic-helm").hexdigest(),
+                ) as verify,
                 patch.object(migration, "bind_target") as bind,
                 patch.object(migration, "inspect_arc", return_value=report) as survey,
+                patch.object(
+                    migration, "helm_release_metadata", return_value=releases
+                ) as helm_list,
                 redirect_stdout(io.StringIO()) as output,
             ):
                 self.assertEqual(migration.main(argv), 0)
             verify.assert_called_once()
             self.assertEqual(bind.call_args.args[:2], (self.target, kubeconfig))
             survey.assert_called_once_with(bind.return_value)
+            self.assertEqual(helm_list.call_count, 2)
+            staged, config, context = helm_list.call_args.args
+            self.assertEqual((config, context), (kubeconfig, self.target["context"]))
+            self.assertNotEqual(staged, root / "helm")
+            self.assertFalse(staged.exists())
             result = json.loads(output.getvalue())
             self.assertEqual(
                 result,
@@ -718,6 +939,36 @@ class ArcMigrationTest(unittest.TestCase):
             )
             self.assertNotIn(self.target["account"], output.getvalue())
             self.assertNotIn(self.historical, output.getvalue())
+            self.assertFalse(bundle.exists())
+            with (
+                patch.object(
+                    migration,
+                    "verify_helm",
+                    return_value=hashlib.sha256(b"synthetic-helm").hexdigest(),
+                ),
+                patch.object(migration, "bind_target"),
+                patch.object(migration, "inspect_arc", return_value=report),
+                patch.object(
+                    migration,
+                    "helm_release_metadata",
+                    side_effect=[
+                        releases,
+                        {
+                            **releases,
+                            self.historical: (
+                                releases[self.historical][0],
+                                "deployed",
+                                "2",
+                            ),
+                        },
+                    ],
+                ),
+                redirect_stdout(io.StringIO()) as output,
+                redirect_stderr(io.StringIO()) as errors,
+            ):
+                self.assertEqual(migration.main(argv), 1)
+                self.assertIn("changed during", errors.getvalue())
+                self.assertEqual(output.getvalue(), "")
             self.assertFalse(bundle.exists())
         self.external.assert_not_called()
 
