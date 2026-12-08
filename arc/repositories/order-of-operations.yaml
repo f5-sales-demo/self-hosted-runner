@@ -1,0 +1,23 @@
+{
+  "repository": "https://github.com/f5-sales-demo/order-of-operations",
+  "scale_sets": [
+    {
+      "profile": "socketless",
+      "namespace": "arc-runners-order-of-operations-socketless",
+      "release": "order-of-operations-socketless",
+      "runner_scale_set_name": "managed-socketless",
+      "values": "arc/socketless-values.yaml",
+      "min_runners": 0,
+      "max_runners": 3
+    },
+    {
+      "profile": "container-build",
+      "namespace": "arc-runners-order-of-operations-container-build",
+      "release": "order-of-operations-container-build",
+      "runner_scale_set_name": "managed-container-build",
+      "values": "arc/container-build-values.yaml",
+      "min_runners": 0,
+      "max_runners": 1
+    }
+  ]
+}

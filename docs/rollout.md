@@ -38,8 +38,44 @@ direct installers, or privileged package installation. Lockfile installs remain
 job-local and are reported as informational.
 
 Migrate managed workflow templates first, then remaining governed repositories
-in reviewable batches. Do not call the fleet complete until all 47 audit clean
+in reviewable batches. Do not call the fleet complete until all 48 audit clean
 and their required checks are green.
+
+## Order of Operations enrollment on ARC 0.14.2 (#293)
+
+1. Use the reviewed `arc/repositories/order-of-operations.yaml` after protected
+   CI passes for that source revision. Confirm the approved AWS cluster identity,
+   the deployed `arc` controller in `arc-systems` at chart version 0.14.2, and
+   both deployed Ansible runner charts at 0.14.2. Check the controller again
+   immediately before each install. Stop if the version or cluster differs, or
+   if either target release already exists in any Helm status.
+2. Pull `oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set`
+   at `--version 0.14.2` and require the OCI digest
+   `sha256:579e3a1bdf4032b3c3de3e9b0880a4a6d3c1989a67c06010f680c1cc49524d11`.
+   Render both releases from that verified local chart using the standard values
+   in the repository config. Use reviewed, immutable socketless, container-build,
+   and Super-Linter seed image references and the existing pinned DinD image.
+   Verify mirror digest equality where applicable and keep the seed and build
+   image on the same registry. Set `githubConfigUrl`, `runnerScaleSetName`,
+   `minRunners`, and `maxRunners` from the repository config. Omit the
+   `ghcr-pull` pod reference for approved non-GHCR runner images.
+3. Verify the existing ARC GitHub App installation can register runners for
+   `f5-sales-demo/order-of-operations`. Use only the two target namespaces for
+   approved `arc-github-app` provisioning and `ghcr-pull` where required by
+   the image registry. Review the rendered repository URL, labels, limits,
+   image references, and isolation against the maintained config before applying.
+4. Use `helm install` with the verified local chart and reviewed values only for
+   `order-of-operations-socketless` in `arc-runners-order-of-operations-socketless`
+   and `order-of-operations-container-build` in
+   `arc-runners-order-of-operations-container-build`. Keep the shared controller,
+   CRDs, caches, priority classes, and existing releases outside the change.
+   If an install fails, inspect its state before any retry. If rollback is
+   required, drain and uninstall only the affected new release.
+5. Verify both deployed releases and listeners. Run one repository job on
+   `managed-socketless` and one trust-gated job on `managed-container-build`.
+   Verify each ephemeral runner deregisters and both sets return to zero idle
+   runners. Track downstream governance in `docs-control#2813` and the repository
+   follow-up in `order-of-operations#1`. The shared migration remains in #289.
 
 ## ARC capacity and compute rollout
 
@@ -100,7 +136,7 @@ latency are stable again.
    disabled and exactly
    checks-write, commit-statuses-write, metadata-read, contents-write,
    pull-requests-write, and
-   workflows-write, then selects the exact 47-repository catalog. Checks and
+   workflows-write, then selects the exact 48-repository catalog. Checks and
    commit statuses are
    required for observed-CI gates. The token init helper verifies App metadata,
    permissions, selected scope, bot identity, token lifetime, and repository
@@ -152,7 +188,7 @@ latency are stable again.
    with
    `20 5 * * *` restored. Do not create the proof Job manually. The Job must
    exercise npm and
-   GitHub Actions across all 47 repositories without repository overrides; logs
+   GitHub Actions across all 48 repositories without repository overrides; logs
    must contain the
    exact scope receipt and no token/key material. Renovate observes passing
    pull-request checks
