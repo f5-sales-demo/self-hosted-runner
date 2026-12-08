@@ -90,11 +90,11 @@ class GoogleSdkUpdateTests(unittest.TestCase):
         self.assertEqual(tool["version"], "594.0.1")
         self.assertEqual(
             tool["sha256"],
-            "c6fdba4cb1551b0da7c1d744eb0dfaf68b59861238d6a6b5ef6bad1ba596b567",
+            "8fc798fd0638428551f80277a568112d08afcf9cafd967d1cf39ae0918df2a1d",
         )
         self.assertEqual(
             tool["source"],
-            "https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-cli-linux-x86_64.tar.gz",
+            "https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-cli-594.0.1-linux-x86_64.tar.gz",
         )
         dockerfile = (ROOT / "Dockerfile").read_text()
         self.assertIn("ARG GCLOUD_VERSION=" + tool["version"], dockerfile)
