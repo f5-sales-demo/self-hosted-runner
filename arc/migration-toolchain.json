@@ -16,6 +16,9 @@
     "signature_url": "https://github.com/helm/helm/releases/download/v4.3.2/helm-v4.3.2-linux-amd64.tar.gz.asc",
     "signer_fingerprint": "208DD36ED5BB3745A16743A4C7C6FBB5B91C1155"
   },
+  "admission": {
+    "signer_fingerprint": null
+  },
   "kind": {
     "version": "0.33.0",
     "release_url": "https://github.com/kubernetes-sigs/kind/releases/tag/v0.33.0",
