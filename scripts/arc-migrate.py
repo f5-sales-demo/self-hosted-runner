@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import uuid
 from pathlib import Path
 
@@ -24,6 +25,9 @@ TOOLCHAIN = json.loads((ROOT / "arc/migration-toolchain.json").read_bytes())
 OLD = TOOLCHAIN["arc"]["from_version"]
 NEW = TOOLCHAIN["arc"]["to_version"]
 CONTROLLER_CHART = "gha-runner-scale-set-controller"
+RUNNER_CHART = "gha-runner-scale-set"
+CONTROLLER_WORKLOAD_LABEL = "gha-rs-controller"
+RUNNER_WORKLOAD_LABEL = "gha-rs"
 NAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 SCOPE = re.compile(
     r"https://github\.com/(?:enterprises/)?[A-Za-z0-9_-]+(?:/[A-Za-z0-9_.-]+)?"
@@ -31,6 +35,8 @@ SCOPE = re.compile(
 IMAGE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:/-]*@sha256:[a-f0-9]{64}")
 TAGGED_IMAGE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._/-]*:[a-zA-Z0-9._-]+")
 SHA256 = re.compile(r"[0-9a-f]{64}")
+FINGERPRINT = re.compile(r"(?:[0-9A-F]{40}|[0-9A-F]{64})")
+CONSUMER = re.compile(r"github-repository:[1-9][0-9]{0,19}")
 TARGET_FIELDS = {
     "account",
     "region",
@@ -206,10 +212,19 @@ def validate_target(target):
     )
 
 
-def run(command, *, as_json=True, input_data=None):
+def run(command, *, as_json=True, input_data=None, helm_home=None):
     env = dict(os.environ)
     env["AWS_IGNORE_CONFIGURED_ENDPOINT_URLS"] = "true"
     env["AWS_PAGER"] = ""
+    if helm_home is not None:
+        env = {key: value for key, value in env.items() if not key.startswith("HELM_")}
+        env.update(
+            HELM_DRIVER="secret",
+            HELM_NO_PLUGINS="1",
+            HELM_CACHE_HOME=str(helm_home / "cache"),
+            HELM_CONFIG_HOME=str(helm_home / "config"),
+            HELM_DATA_HOME=str(helm_home / "data"),
+        )
     try:
         result = subprocess.run(
             command,
@@ -380,18 +395,14 @@ def archive_member(archive, name):
     return archive.extractfile(members[0]).read()
 
 
-def verify_helm(helm, package, signature, keyring, pin, command):
-    """Verify the publisher signature over the same bytes as the pinned checksum."""
-    for path in (helm, package, signature, keyring):
+def verify_signature(content, signature, keyring, fingerprint, command):
+    """Verify the exact input bytes against a source-pinned OpenPGP signer."""
+    require(matches(FINGERPRINT, fingerprint), "no reviewed evidence signer is pinned")
+    for path in (signature, keyring):
         require(
             path.is_absolute() and path == path.resolve(strict=True) and path.is_file(),
-            "explicit regular toolchain files are required",
+            "explicit regular signature and keyring files are required",
         )
-    content = package.read_bytes()
-    require(
-        hashlib.sha256(content).hexdigest() == pin["archive_sha256"],
-        "Helm archive checksum differs from the official pin",
-    )
     status = command(
         ["gpgv", "--status-fd", "1", "--keyring", str(keyring), str(signature), "-"],
         as_json=False,
@@ -400,6 +411,7 @@ def verify_helm(helm, package, signature, keyring, pin, command):
     records = [
         line.split() for line in status.splitlines() if line.startswith("[GNUPG:] ")
     ]
+    require(all(len(record) >= 2 for record in records), "invalid signature status")
     signatures = [record[2:] for record in records if record[1] == "VALIDSIG"]
     invalid = {
         "BADSIG",
@@ -409,20 +421,106 @@ def verify_helm(helm, package, signature, keyring, pin, command):
         "REVKEYSIG",
         "KEYEXPIRED",
         "SIGEXPIRED",
+        "NO_PUBKEY",
+        "FAILURE",
+        "ERROR",
     }
     require(
         not any(record[1] in invalid for record in records)
         and len(signatures) == 1
-        and signatures[0]
-        and pin["signer_fingerprint"] in (signatures[0][0], signatures[0][-1]),
-        "Helm signature is missing or fails the pinned release signer check",
+        and len(signatures[0]) in {9, 10}
+        and signatures[0][7] in {"8", "9", "10"}
+        and signatures[0][8] == "00"
+        and fingerprint in signatures[0][:1] + signatures[0][9:],
+        "signature is missing or fails the pinned signer check",
     )
+
+
+def verify_helm(helm, package, signature, keyring, pin, command):
+    """Verify the publisher signature over the same bytes as the pinned checksum."""
+    for path in (helm, package):
+        require(
+            path.is_absolute() and path == path.resolve(strict=True) and path.is_file(),
+            "explicit regular toolchain files are required",
+        )
+    content = package.read_bytes()
+    require(
+        hashlib.sha256(content).hexdigest() == pin["archive_sha256"],
+        "Helm archive checksum differs from the official pin",
+    )
+    verify_signature(content, signature, keyring, pin["signer_fingerprint"], command)
     with tarfile.open(fileobj=io.BytesIO(content), mode="r:gz") as archive:
         binary = archive_member(archive, pin.get("platform", "linux-amd64") + "/helm")
     require(
         helm.read_bytes() == binary, "Helm binary differs from the verified archive"
     )
     return hashlib.sha256(binary).hexdigest()
+
+
+def stage_helm(helm, verified_sha256, directory):
+    binary = helm.read_bytes()
+    require(
+        hashlib.sha256(binary).hexdigest() == verified_sha256,
+        "Helm executable changed after verification",
+    )
+    executable = directory / "helm"
+    with executable.open("xb") as stream:
+        stream.write(binary)
+        os.fchmod(stream.fileno(), 0o500)
+    return executable
+
+
+def helm_release_metadata(helm, kubeconfig, context):
+    """Survey the latest decodable releases using Helm's secret storage driver."""
+    rows = run(
+        [
+            str(helm),
+            "list",
+            "--kubeconfig",
+            str(kubeconfig),
+            "--kube-context",
+            context,
+            "--all-namespaces",
+            "--max",
+            "0",
+            "--output",
+            "json",
+        ],
+        helm_home=helm.parent / "helm-home",
+    )
+    require(isinstance(rows, list), "Helm release metadata is incomplete")
+    releases = {}
+    for row in rows:
+        require(
+            isinstance(row, dict)
+            and matches(NAME, row.get("namespace"))
+            and matches(re.compile(r"[a-z0-9][a-z0-9.-]{0,52}"), row.get("name"))
+            and matches(re.compile(r"[1-9][0-9]{0,18}"), row.get("revision"))
+            and isinstance(row.get("chart"), str)
+            and row["chart"]
+            and isinstance(row.get("status"), str),
+            "Helm release metadata is malformed",
+        )
+        key = row["namespace"] + "/" + row["name"]
+        require(key not in releases, "duplicate Helm release identity")
+        releases[key] = (row["chart"], row["status"], row["revision"])
+    return releases
+
+
+def match_helm_inventory(releases, inventory):
+    expected = dict.fromkeys(inventory["controller"], CONTROLLER_CHART + "-" + OLD)
+    expected.update(dict.fromkeys(inventory["runners"], RUNNER_CHART + "-" + OLD))
+    observed = {
+        key: row
+        for key, row in releases.items()
+        if key in expected or row[0].startswith(RUNNER_CHART + "-")
+    }
+    require(
+        {key: row[:2] for key, row in observed.items()}
+        == {key: (chart, "deployed") for key, chart in expected.items()},
+        "ARC Helm releases and observed workloads disagree or are incomplete",
+    )
+    return observed
 
 
 def crd_identity(document):
@@ -588,7 +686,7 @@ def pod_projection(template, *, tagged=False):
 
 def inspect_runner(item, maintained):
     meta = item["metadata"]
-    key = release_key(meta, "gha-runner-scale-set")
+    key = release_key(meta, RUNNER_WORKLOAD_LABEL)
     spec = item["spec"]
     require(
         isinstance(spec, dict) and spec.keys() <= RUNNER_FIELDS,
@@ -677,12 +775,12 @@ def inspect_arc(kube):
             "deployments.apps",
             "--all-namespaces",
             "--selector",
-            "app.kubernetes.io/name=gha-runner-scale-set-controller",
+            f"app.kubernetes.io/part-of={CONTROLLER_WORKLOAD_LABEL}",
         )
     )
     require(len(deployments) == 1, "expected exactly one observed ARC controller")
     controller = deployments[0]
-    key = release_key(controller["metadata"], "gha-runner-scale-set-controller")
+    key = release_key(controller["metadata"], CONTROLLER_WORKLOAD_LABEL)
     controller_pod = pod_projection(controller["spec"]["template"], tagged=True)
     require(
         controller_pod["images"].get("containers/manager"),
@@ -767,30 +865,59 @@ def validate_manifest(manifest, seal, binding, artifacts):
     changed_crds(old, new)
 
 
-def check_receipts(receipts, seal, consumers, now):
-    """Check claims after their authenticity has been established by an evidence provider."""
-    for name in ("window", "hold"):
-        receipt = receipts.get(name, {})
-        start, end = receipt.get("start"), receipt.get("end")
-        require(
-            receipt.get("seal") == seal
-            and type(start) is int
-            and type(end) is int
-            and start <= now < end,
-            "reviewed maintenance window or hold is missing or expired",
-        )
-    hold, window = receipts["hold"], receipts["window"]
+def consumer_coverage(census):
     require(
-        hold["start"] <= window["start"]
-        and hold["end"] >= window["end"]
-        and isinstance(hold.get("consumers"), list)
-        and set(hold["consumers"]) == consumers,
-        "admission hold does not cover the window and every consumer",
+        isinstance(census, dict) and census, "consumer census is empty or malformed"
     )
-    rehearsal = receipts.get("rehearsal", {})
+    for consumers in census.values():
+        require(
+            isinstance(consumers, list)
+            and consumers
+            and all(matches(CONSUMER, value) for value in consumers)
+            and len(set(consumers)) == len(consumers),
+            "consumer census has invalid or duplicate repository identities",
+        )
+    return {release: sorted(consumers) for release, consumers in census.items()}
+
+
+def verify_admission_hold(raw, signature, keyring, manifest, census):
+    """Validate a signed hold against a freshly bound manifest and independent census."""
+    require(len(raw) <= 1024 * 1024, "admission hold is too large")
+    verify_signature(
+        raw, signature, keyring, TOOLCHAIN["admission"]["signer_fingerprint"], run
+    )
+    hold = strict_json(raw)
     require(
-        rehearsal.get("seal") == seal
-        and set(rehearsal.get("interruptions", [])) == set(INTERRUPTIONS),
+        isinstance(hold, dict)
+        and hold.keys() == {"kind", "seal", "start", "end", "consumers"}
+        and hold["kind"] == "arc-admission-hold-v1"
+        and hold["seal"] == digest(manifest),
+        "admission hold does not bind this manifest",
+    )
+    expected = consumer_coverage(
+        {release: row["consumers"] for release, row in manifest["runners"].items()}
+    )
+    require(
+        consumer_coverage(census) == expected
+        and consumer_coverage(hold["consumers"]) == expected,
+        "admission hold must cover exactly every release and consumer, including historical releases",
+    )
+    require(
+        type(hold["start"]) is int
+        and type(hold["end"]) is int
+        and hold["start"] <= time.time() < hold["end"],
+        "admission hold is not active or has expired",
+    )
+    return hold["end"]
+
+
+def check_rehearsal(receipt, seal):
+    """Check the coverage of a separately authenticated rehearsal receipt."""
+    interruptions = receipt.get("interruptions")
+    require(
+        receipt.get("seal") == seal
+        and isinstance(interruptions, list)
+        and sorted(interruptions) == sorted(INTERRUPTIONS),
         "independently reviewed rehearsal and recovery are required",
     )
 
@@ -1079,10 +1206,11 @@ def main(argv=None):
         if args.phase != "inspect":
             if args.phase == "snapshot":
                 raise Blocked(
-                    "snapshot requires secret-free Helm release and recovery-values provenance"
+                    "snapshot requires complete release provenance and credential-free recovery values"
                 )
             raise Blocked(
-                "live phase disabled pending trusted evidence and migration ownership contracts"
+                "connected phases require a verified consumer hold, authoritative GitHub evidence "
+                "and target ownership enforced for all writers"
             )
         private_file(args.target)
         private_file(args.kubeconfig)
@@ -1090,7 +1218,7 @@ def main(argv=None):
             all((args.helm_archive, args.helm_signature, args.helm_keyring)),
             "inspect requires the pinned Helm archive, its signature and an explicit keyring",
         )
-        verify_helm(
+        helm_sha256 = verify_helm(
             args.helm,
             args.helm_archive,
             args.helm_signature,
@@ -1100,8 +1228,17 @@ def main(argv=None):
         )
         target = strict_json(args.target.read_bytes())
         with tempfile.TemporaryDirectory(prefix="arc-inspect-") as cache:
-            kube = bind_target(target, args.kubeconfig, run, cache_dir=Path(cache))
+            scratch = Path(cache)
+            helm = stage_helm(args.helm, helm_sha256, scratch)
+            kube = bind_target(target, args.kubeconfig, run, cache_dir=scratch / "kube")
+            before = helm_release_metadata(helm, args.kubeconfig, target["context"])
             inventory = inspect_arc(kube)
+            after = helm_release_metadata(helm, args.kubeconfig, target["context"])
+            require(
+                match_helm_inventory(before, inventory)
+                == match_helm_inventory(after, inventory),
+                "ARC Helm release revisions changed during the survey",
+            )
         print(
             json.dumps(
                 {
