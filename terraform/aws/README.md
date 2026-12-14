@@ -12,15 +12,15 @@ GitHub OIDC apply workflow, or new operator role is created.
 - EKS 1.35 uses restricted public plus private API access, AL2023 release
   `1.35.7-20260911`, encrypted 128-GiB gp3 roots, IMDSv2, On-Demand capacity,
   API-only access entries, KMS secret encryption, and 30-day control-plane logs.
-- The AWS compute pool keeps one warm node and supports up to 12 nodes while the
+- The AWS compute pool keeps one warm node and supports up to 14 nodes while the
   AWS container-build maximum is 10 nodes; the independent Azure compute pool remains scale-to-zero with maximum 9. Normal
-  enabled AWS capacity is 620 vCPUs including system nodes and requires a
-  800-vCPU Standard On-Demand quota. The warm `m6a.4xlarge` costs about
+  enabled AWS capacity is 652 vCPUs including system nodes and requires a
+  840-vCPU Standard On-Demand quota. The warm `m6a.4xlarge` costs about
   $0.6912/node-hour ($497.66 per 720 hours), before EKS and other service costs.
   Setting
   `enable_compute_32_vcpu_candidate=true` adds exactly one scale-to-zero
-  `c6a.8xlarge` node group, raising maximum capacity to 652 vCPUs and the
-  required quota floor to 840 vCPUs. The candidate remains opt-in.
+  `c6a.8xlarge` node group, raising maximum capacity to 684 vCPUs and the
+  required quota floor to 880 vCPUs. The candidate remains opt-in.
 - ECR repositories use immutable tags, scan on push, KMS encryption, and the
   node role's read-only ECR permissions.
 
@@ -56,7 +56,7 @@ its key is exactly `aws/runner-fleet.tfstate`.
 ## Reviewed saved-plan deployment
 
 Request and wait for Elastic IP quota 8 before fleet planning. The preflight
-also requires 800 Standard On-Demand vCPUs when the candidate is off, or 840
+also requires 840 Standard On-Demand vCPUs when the candidate is off, or 880
 when it is on, three unused EIP slots, all required instance offerings
 (including `c6a.8xlarge` in all three AZs when enabled), service-linked roles,
 EKS/add-on/AMI availability, the expected account, and a non-overlapping VPC
@@ -112,19 +112,19 @@ scale-to-zero, socketless, compute, container-build, restart/OOM, CloudWatch,
 and VPC-flow acceptance checks. Production remains serial and the candidate
 scale set remains idle except during a monitored qualification campaign.
 
-## Eight-runner xcsh compute capacity
+## Ten-runner xcsh compute capacity
 
-The AWS xcsh scale set has an eight-runner cap and zero idle runner minimum. The
-shared compute pool supports 12 nodes, with one warm node and a 60-minute
+The AWS xcsh scale set has a ten-runner cap and zero idle runner minimum. The
+shared compute pool supports 14 nodes, with one warm node and a 60-minute
 scale-down delay. This leaves space for two neighboring jobs and two spare
-slots when xcsh uses all eight. Track rollout in
+slots when xcsh uses all ten. Track rollout in
 [issue #295](https://github.com/f5-sales-demo/self-hosted-runner/issues/295).
 
-Before raising the node maximum, confirm at least 840 regional Standard
-On-Demand vCPUs and at least `ceil((652 + outside usage) / 0.8)`. Bind the AWS
+Before raising the node maximum, confirm at least 880 regional Standard
+On-Demand vCPUs and at least `ceil((684 + outside usage) / 0.8)`. Bind the AWS
 account, EKS cluster and backend to the reviewed saved plan. The sole managed
 resource change is `aws_eks_node_group.runner["compute"]` with
-`scaling_config[0].max_size` changing from 10 to 12. The minimum stays at one.
+`scaling_config[0].max_size` increasing to 14. The minimum stays at one.
 Apply the saved plan, verify AWS readback and confirm a fresh plan has no changes.
 
 After shared ARC migration acceptance, the scoped Helm mode uses the installed
@@ -137,9 +137,9 @@ scripts/arc-deploy.sh arc/repositories/xcsh.yaml xcsh-compute-aws
 
 Use ordinary CI to verify the listener is ready, queued jobs start on the
 additional runners, and the compute pool scales as demand changes. If rollback
-is needed, let active jobs finish and restore the previous AWS xcsh cap of six.
-Restore the previous EKS maximum of ten through a reviewed saved plan once
-shared demand fits within that limit.
+is needed, let active jobs finish and restore the previous AWS xcsh cap recorded in issue #295. Restore the
+previous EKS maximum through a reviewed saved plan once shared demand fits
+within that limit.
 
 ## One-runner `parallel=20` qualification
 
