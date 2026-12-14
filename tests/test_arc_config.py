@@ -200,14 +200,14 @@ class ArcConfigTests(unittest.TestCase):
                     )
                     self.assertEqual(4, compute["max_runners"])
                     self.assertEqual(0, compute["min_runners"])
-                    compute["max_runners"] = 6
+                    compute["max_runners"] = 10
                 self.assertEqual(expected, MODULE.load_config(path, ROOT, aws=True))
 
     def test_aws_cap_rejects_missing_foreign_and_malformed_overrides(self) -> None:
         original = json.loads((CONFIG_DIR / "xcsh.yaml").read_text())
         with tempfile.TemporaryDirectory() as tmp:
             config_path = Path(tmp) / "xcsh.yaml"
-            for invalid in (None, True, 4, "6", 7):
+            for invalid in (None, True, 4, 6, 8, "10", 11):
                 with self.subTest(override=invalid):
                     config = copy.deepcopy(original)
                     compute = next(
@@ -222,7 +222,7 @@ class ArcConfigTests(unittest.TestCase):
                     config_path.write_text(json.dumps(config))
                     with self.assertRaises(MODULE.ConfigError):
                         MODULE.load_config(config_path, ROOT, aws=True)
-            original["scale_sets"][0]["aws_max_runners"] = 6
+            original["scale_sets"][0]["aws_max_runners"] = 10
             config_path.write_text(json.dumps(original))
             with self.assertRaises(MODULE.ConfigError):
                 MODULE.load_config(config_path, ROOT, aws=True)
