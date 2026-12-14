@@ -17,7 +17,8 @@
       "runner_scale_set_name": "xcsh-container-build",
       "values": "arc/container-build-values.yaml",
       "min_runners": 0,
-      "max_runners": 3
+      "max_runners": 3,
+      "aws_max_runners": 5
     },
     {
       "profile": "compute",
@@ -27,7 +28,7 @@
       "values": "arc/compute-values.yaml",
       "min_runners": 0,
       "max_runners": 4,
-      "aws_max_runners": 10
+      "aws_max_runners": 12
     },
     {
       "profile": "compute-16-vcpu-candidate",

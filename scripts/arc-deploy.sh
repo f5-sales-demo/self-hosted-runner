@@ -3,10 +3,15 @@ set -euo pipefail
 
 config=${1:-}
 mode=${2:-all}
+aws_xcsh_profile=
 case "$mode" in
-controller | cache | runners | toolchain-canary | xcsh-compute-aws | all) ;;
+xcsh-compute-aws | xcsh-container-build-aws)
+  aws_xcsh_profile=${mode#xcsh-}
+  aws_xcsh_profile=${aws_xcsh_profile%-aws}
+  ;;
+controller | cache | runners | toolchain-canary | all) ;;
 *)
-  echo "usage: scripts/arc-deploy.sh <repository-config> [controller|cache|runners|toolchain-canary|all|xcsh-compute-aws]" >&2
+  echo "usage: scripts/arc-deploy.sh <repository-config> [controller|cache|runners|toolchain-canary|all|xcsh-compute-aws|xcsh-container-build-aws]" >&2
   exit 2
   ;;
 esac
@@ -35,14 +40,14 @@ candidate_enabled=${TF_VAR_enable_compute_32_vcpu_candidate:-false}
 config_args=(--enabled-only)
 [[ "$candidate_enabled" != true ]] || config_args+=(--enable-compute-32-vcpu-candidate)
 [[ "$mode" != toolchain-canary ]] || config_args+=(--enable-toolchain-canary)
-[[ "$mode" != xcsh-compute-aws ]] || config_args+=(--aws)
+[[ -z "$aws_xcsh_profile" ]] || config_args+=(--aws)
 config_json=$(python3 scripts/arc-config.py "${config_args[@]}" "$config")
 if [[ "$mode" == toolchain-canary ]]; then
   config_json=$(jq -ce '.scale_sets |= map(select(.profile == "compute-toolchain-canary")) | select(.scale_sets | length == 1)' <<<"$config_json")
-elif [[ "$mode" == xcsh-compute-aws ]]; then
-  config_json=$(jq -ce '
+elif [[ -n "$aws_xcsh_profile" ]]; then
+  config_json=$(jq -ce --arg profile "$aws_xcsh_profile" '
     select(.repository == "https://github.com/f5-sales-demo/xcsh") |
-    .scale_sets |= map(select(.profile == "compute")) |
+    .scale_sets |= map(select(.profile == $profile)) |
     select(.scale_sets | length == 1)
   ' <<<"$config_json")
 fi
@@ -70,9 +75,9 @@ if [[ "$mode" != cache ]]; then
     controller_args+=(--require-installed)
   fi
   check_release_version arc arc-systems gha-runner-scale-set-controller "${controller_args[@]}"
-  if [[ "$mode" == runners || "$mode" == toolchain-canary || "$mode" == xcsh-compute-aws || "$mode" == all ]]; then
+  if [[ "$mode" == runners || "$mode" == toolchain-canary || -n "$aws_xcsh_profile" || "$mode" == all ]]; then
     runner_args=()
-    [[ "$mode" != xcsh-compute-aws ]] || runner_args+=(--require-installed)
+    [[ -z "$aws_xcsh_profile" ]] || runner_args+=(--require-installed)
     while IFS= read -r spec; do
       check_release_version "$(jq -er .release <<<"$spec")" \
         "$(jq -er .namespace <<<"$spec")" gha-runner-scale-set "${runner_args[@]}"
@@ -94,7 +99,7 @@ pull_chart() {
   [[ "$actual" == "$expected" ]]
 }
 
-if [[ "$mode" == xcsh-compute-aws ]]; then
+if [[ -n "$aws_xcsh_profile" ]]; then
   : "${AWS_ACCOUNT_ID:?AWS_ACCOUNT_ID must be the approved EKS account}"
   : "${EKS_CLUSTER_NAME:?EKS_CLUSTER_NAME must be the approved runner cluster}"
   region=${AWS_REGION:-us-east-1}
@@ -108,10 +113,10 @@ if [[ "$mode" == xcsh-compute-aws ]]; then
     ' <<<"$cluster" >/dev/null
   caller=$(aws --region "$region" sts get-caller-identity --query Account --output text)
   [[ "$caller" == "$AWS_ACCOUNT_ID" ]]
-  max_nodes=$(jq -er '.capacity.aws_compute_maximum' terraform/runner-pools.json)
+  max_nodes=$(jq -er --arg key "aws_${aws_xcsh_profile//-/_}_maximum" '.capacity[$key]' terraform/runner-pools.json)
   quota_floor=$(jq -er '.capacity.aws_candidate_quota_floor' terraform/runner-pools.json)
   aws --region "$region" eks describe-nodegroup --cluster-name "$EKS_CLUSTER_NAME" \
-    --nodegroup-name compute --output json |
+    --nodegroup-name "$aws_xcsh_profile" --output json |
     jq -e --argjson max "$max_nodes" '
       .nodegroup.status == "ACTIVE" and .nodegroup.scalingConfig.maxSize == $max
     ' >/dev/null
@@ -136,7 +141,7 @@ if [[ "$mode" == xcsh-compute-aws ]]; then
     --wait --timeout 10m
   live_spec=$(kubectl get autoscalingrunnerset "$release" --namespace "$namespace" -o json | jq -ceS '.spec')
   [[ "$live_spec" == "$expected_spec" ]] || {
-    echo "xcsh compute readback differs from the expected capacity-only change" >&2
+    echo "$release readback differs from the expected capacity-only change" >&2
     exit 1
   }
   exit 0
