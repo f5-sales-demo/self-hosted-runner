@@ -162,7 +162,7 @@ def validate_name(value, context):
     return value
 
 
-def load_config(path: Path, repository_root: Path):
+def load_config(path: Path, repository_root: Path, *, aws: bool = False):
     raw = strict_json(path)
     if not isinstance(raw, dict) or set(raw) != TOP_FIELDS:
         raise ConfigError(f"configuration fields must equal {sorted(TOP_FIELDS)}")
@@ -183,14 +183,32 @@ def load_config(path: Path, repository_root: Path):
     root = repository_root.resolve()
     for index, spec in enumerate(scale_sets):
         context = f"scale_sets[{index}]"
-        if not isinstance(spec, dict) or set(spec) != SCALE_SET_FIELDS:
-            raise ConfigError(f"{context} fields must equal {sorted(SCALE_SET_FIELDS)}")
+        if not isinstance(spec, dict) or not SCALE_SET_FIELDS.issubset(spec):
+            raise ConfigError(f"{context} must define {sorted(SCALE_SET_FIELDS)}")
         profile = spec["profile"]
         if profile not in PROFILES or profile in seen_profiles:
             raise ConfigError(
                 f"{context}.profile must uniquely select a supported profile"
             )
         seen_profiles.add(profile)
+        aws_maximum = (
+            CAPACITY_POLICY["aws_repository_limits"].get(repository, {}).get(profile)
+        )
+        fields = SCALE_SET_FIELDS | (
+            {"aws_max_runners"} if aws_maximum is not None else set()
+        )
+        if set(spec) != fields:
+            raise ConfigError(f"{context} fields must equal {sorted(fields)}")
+        if aws_maximum is not None and (
+            type(spec["aws_max_runners"]) is not int
+            or spec["aws_max_runners"] != aws_maximum
+            or spec["min_runners"] != 0
+            or (spec["namespace"], spec["release"], spec["runner_scale_set_name"])
+            != ("arc-runners-xcsh-compute", "xcsh-compute", "xcsh-compute")
+        ):
+            raise ConfigError(
+                f"{context} must preserve the AWS xcsh compute identity and bounds"
+            )
         if profile == TOOLCHAIN_CANARY_PROFILE and (
             repository != TOOLCHAIN_CANARY_REPOSITORY
             or spec["runner_scale_set_name"] != TOOLCHAIN_CANARY_LABEL
@@ -244,7 +262,7 @@ def load_config(path: Path, repository_root: Path):
             expected_values = "arc/gitops-container-build-values.yaml"
         if values != expected_values:
             raise ConfigError(f"{context}.values must equal {expected_values}")
-        normalized.append(dict(spec))
+        normalized.append({key: spec[key] for key in spec if key in SCALE_SET_FIELDS})
     if not REQUIRED_PROFILES.issubset(seen_profiles):
         raise ConfigError(
             "scale_sets must define socketless and container-build exactly once"
@@ -324,6 +342,10 @@ def load_config(path: Path, repository_root: Path):
             raise ConfigError(
                 f"{repository} {spec['profile']} max_runners must equal {expected_maximum}"
             )
+    if aws:
+        for spec in normalized:
+            overrides = CAPACITY_POLICY["aws_repository_limits"].get(repository, {})
+            spec["max_runners"] = overrides.get(spec["profile"], spec["max_runners"])
     return config
 
 
@@ -481,13 +503,20 @@ def main(argv=None):
         action="store_true",
         help="include the provider-only canary when the existing compute pool is enabled",
     )
+    parser.add_argument(
+        "--aws",
+        action="store_true",
+        help="select AWS runner caps for a single repository",
+    )
     args = parser.parse_args(argv)
+    if args.aws and args.validate_set:
+        parser.error("--aws applies to a single repository")
     root = Path(__file__).resolve().parent.parent
     try:
         if args.validate_set:
             result = validate_complete_config_set(args.configuration, root)
         elif len(args.configuration) == 1:
-            result = load_config(args.configuration[0], root)
+            result = load_config(args.configuration[0], root, aws=args.aws)
         else:
             parser.error("multiple configurations require --validate-set")
         if args.enabled_only:

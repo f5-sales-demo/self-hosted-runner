@@ -66,6 +66,11 @@
       "capacity_with_headroom": 5
     }
   },
+  "aws_repository_limits": {
+    "https://github.com/f5-sales-demo/xcsh": {
+      "compute": 6
+    }
+  },
   "repository_limits": {
     "https://github.com/f5-sales-demo/administration": {
       "socketless": 3,
