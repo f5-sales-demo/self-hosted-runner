@@ -188,26 +188,25 @@ class ArcConfigTests(unittest.TestCase):
                 (minimum, maximum), (compute["min_runners"], compute["max_runners"])
             )
 
-    def test_aws_cap_changes_only_the_existing_xcsh_compute_release(self) -> None:
+    def test_aws_caps_change_only_the_existing_xcsh_linux_releases(self) -> None:
         for path in CONFIG_DIR.glob("*.yaml"):
             with self.subTest(repository=path.name):
                 expected = MODULE.load_config(path, ROOT)
                 if path.name == "xcsh.yaml":
-                    compute = next(
-                        spec
-                        for spec in expected["scale_sets"]
-                        if spec["profile"] == "compute"
-                    )
-                    self.assertEqual(4, compute["max_runners"])
-                    self.assertEqual(0, compute["min_runners"])
-                    compute["max_runners"] = 10
+                    bounds = {"compute": (4, 12), "container-build": (3, 5)}
+                    for spec in expected["scale_sets"]:
+                        if spec["profile"] in bounds:
+                            base, aws = bounds[spec["profile"]]
+                            self.assertEqual(base, spec["max_runners"])
+                            self.assertEqual(0, spec["min_runners"])
+                            spec["max_runners"] = aws
                 self.assertEqual(expected, MODULE.load_config(path, ROOT, aws=True))
 
     def test_aws_cap_rejects_missing_foreign_and_malformed_overrides(self) -> None:
         original = json.loads((CONFIG_DIR / "xcsh.yaml").read_text())
         with tempfile.TemporaryDirectory() as tmp:
             config_path = Path(tmp) / "xcsh.yaml"
-            for invalid in (None, True, 4, 6, 8, "10", 11):
+            for invalid in (None, True, 4, 8, 10, "12", 13):
                 with self.subTest(override=invalid):
                     config = copy.deepcopy(original)
                     compute = next(

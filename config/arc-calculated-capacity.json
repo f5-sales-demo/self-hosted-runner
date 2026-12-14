@@ -68,7 +68,8 @@
   },
   "aws_repository_limits": {
     "https://github.com/f5-sales-demo/xcsh": {
-      "compute": 10
+      "container-build": 5,
+      "compute": 12
     }
   },
   "repository_limits": {

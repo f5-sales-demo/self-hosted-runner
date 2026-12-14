@@ -199,15 +199,16 @@ def load_config(path: Path, repository_root: Path, *, aws: bool = False):
         )
         if set(spec) != fields:
             raise ConfigError(f"{context} fields must equal {sorted(fields)}")
+        aws_release = f"{repository.rsplit('/', 1)[-1]}-{profile}"
         if aws_maximum is not None and (
             type(spec["aws_max_runners"]) is not int
             or spec["aws_max_runners"] != aws_maximum
             or spec["min_runners"] != 0
             or (spec["namespace"], spec["release"], spec["runner_scale_set_name"])
-            != ("arc-runners-xcsh-compute", "xcsh-compute", "xcsh-compute")
+            != (f"arc-runners-{aws_release}", aws_release, aws_release)
         ):
             raise ConfigError(
-                f"{context} must preserve the AWS xcsh compute identity and bounds"
+                f"{context} must preserve the AWS runner identity and bounds"
             )
         if profile == TOOLCHAIN_CANARY_PROFILE and (
             repository != TOOLCHAIN_CANARY_REPOSITORY
