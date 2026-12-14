@@ -51,6 +51,15 @@ class CurrentArcHelmTest(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/terraform.yml").read_text()
         self.assertIn("helm-v4.3.2-linux-amd64.tar.gz", workflow)
 
+    def test_scoped_xcsh_upgrade_sets_both_runner_bound_types(self):
+        source = (ROOT / "scripts/arc-deploy.sh").read_text()
+        upgrade = source.split('  helm upgrade "$release"', 1)[1].split(
+            "  live_spec=", 1
+        )[0]
+        self.assertIn("--reuse-values", upgrade)
+        self.assertIn("--set minRunners=0", upgrade)
+        self.assertIn('--set maxRunners="$max_runners"', upgrade)
+
     def test_renovate_checks_current_source_bound_helm_before_deployment(self):
         prefix = (
             (ROOT / "scripts/renovate-deploy.sh")
