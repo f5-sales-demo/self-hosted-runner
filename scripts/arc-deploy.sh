@@ -130,8 +130,9 @@ if [[ "$mode" == xcsh-compute-aws ]]; then
   ' <<<"$current" >/dev/null
   expected_spec=$(jq -cS --argjson max "$max_runners" '.spec | .maxRunners = $max' <<<"$current")
   pull_chart gha-runner-scale-set "$scale_set_chart_digest"
+  # The chart compares both bounds and Helm reuses stored numbers with a different type.
   helm upgrade "$release" "$tmpdir/gha-runner-scale-set-$chart_version.tgz" \
-    --namespace "$namespace" --reuse-values --set maxRunners="$max_runners" \
+    --namespace "$namespace" --reuse-values --set minRunners=0 --set maxRunners="$max_runners" \
     --wait --timeout 10m
   live_spec=$(kubectl get autoscalingrunnerset "$release" --namespace "$namespace" -o json | jq -ceS '.spec')
   [[ "$live_spec" == "$expected_spec" ]] || {
