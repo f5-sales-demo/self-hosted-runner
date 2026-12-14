@@ -11,14 +11,15 @@ candidate_enabled=${TF_VAR_enable_compute_32_vcpu_candidate:-false}
   echo "TF_VAR_enable_compute_32_vcpu_candidate must be true or false" >&2
   exit 2
 }
-required_vcpu_quota=675
+for command in aws jq python3 terraform; do command -v "$command" >/dev/null; done
+repo_root=$(git rev-parse --show-toplevel)
+quota_key=aws_initial_quota_floor
 instance_types=(m6a.xlarge m6a.2xlarge m6a.4xlarge)
 if [[ "$candidate_enabled" == true ]]; then
-  required_vcpu_quota=715
+  quota_key=aws_candidate_quota_floor
   instance_types+=(c6a.8xlarge)
 fi
-
-for command in aws jq python3 terraform; do command -v "$command" >/dev/null; done
+required_vcpu_quota=$(jq -er --arg key "$quota_key" '.capacity[$key]' "$repo_root/terraform/runner-pools.json")
 tmpdir=$(mktemp -d)
 trap 'rm -rf -- "$tmpdir"' EXIT
 
@@ -89,7 +90,7 @@ vcpu_quota=$(jq -er '.Quota.Value | floor' "$tmpdir/vcpu-quota.json")
 aws_json "$tmpdir/eip-quota.json" service-quotas get-service-quota --service-code ec2 --quota-code L-0263D0A3
 aws_json "$tmpdir/eips.json" ec2 describe-addresses
 aws_json "$tmpdir/vpcs.json" ec2 describe-vpcs
-state_root=$(git rev-parse --show-toplevel)/terraform/aws/runner-fleet
+state_root=$repo_root/terraform/aws/runner-fleet
 if ! terraform -chdir="$state_root" show -json >"$tmpdir/state.json" 2>"$tmpdir/state.err"; then
   sed -n '1,20p' "$tmpdir/state.err" >&2
   exit 1
