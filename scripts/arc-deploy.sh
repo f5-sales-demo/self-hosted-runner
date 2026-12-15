@@ -5,13 +5,13 @@ config=${1:-}
 mode=${2:-all}
 aws_xcsh_profile=
 case "$mode" in
-xcsh-compute-aws | xcsh-container-build-aws)
+xcsh-compute-aws | xcsh-container-build-aws | xcsh-socketless-aws)
   aws_xcsh_profile=${mode#xcsh-}
   aws_xcsh_profile=${aws_xcsh_profile%-aws}
   ;;
 controller | cache | runners | toolchain-canary | all) ;;
 *)
-  echo "usage: scripts/arc-deploy.sh <repository-config> [controller|cache|runners|toolchain-canary|all|xcsh-compute-aws|xcsh-container-build-aws]" >&2
+  echo "usage: scripts/arc-deploy.sh <repository-config> [controller|cache|runners|toolchain-canary|all|xcsh-compute-aws|xcsh-container-build-aws|xcsh-socketless-aws]" >&2
   exit 2
   ;;
 esac
@@ -113,7 +113,11 @@ if [[ -n "$aws_xcsh_profile" ]]; then
     ' <<<"$cluster" >/dev/null
   caller=$(aws --region "$region" sts get-caller-identity --query Account --output text)
   [[ "$caller" == "$AWS_ACCOUNT_ID" ]]
-  max_nodes=$(jq -er --arg key "aws_${aws_xcsh_profile//-/_}_maximum" '.capacity[$key]' terraform/runner-pools.json)
+  if [[ "$aws_xcsh_profile" == socketless ]]; then
+    max_nodes=$(jq -er '.pools.socketless.maximum' terraform/runner-pools.json)
+  else
+    max_nodes=$(jq -er --arg key "aws_${aws_xcsh_profile//-/_}_maximum" '.capacity[$key]' terraform/runner-pools.json)
+  fi
   quota_floor=$(jq -er '.capacity.aws_candidate_quota_floor' terraform/runner-pools.json)
   aws --region "$region" eks describe-nodegroup --cluster-name "$EKS_CLUSTER_NAME" \
     --nodegroup-name "$aws_xcsh_profile" --output json |

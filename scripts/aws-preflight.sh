@@ -1,7 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-[[ $# -le 1 ]] || { echo "usage: $0 [terraform-plan]" >&2; exit 2; }
+shared_capacity=false
+if [[ "${1:-}" == --shared-capacity-only && $# == 2 ]]; then
+  shared_capacity=true
+  shift
+fi
+[[ $# -le 1 && "${1:-}" != --* ]] || {
+  echo "usage: $0 [--shared-capacity-only] [terraform-plan]" >&2
+  exit 2
+}
 : "${AWS_ACCOUNT_ID:?AWS_ACCOUNT_ID must be the expected account ID}"
 [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ ]] || { echo "AWS_ACCOUNT_ID must contain twelve digits" >&2; exit 2; }
 region=${AWS_REGION:-us-east-1}
@@ -136,7 +144,9 @@ if [[ $# -eq 1 ]]; then
   }
   jq -e . "$tmpdir/plan.json" >/dev/null
   scope_args=()
-  if [[ "$arm64_enabled" == true ]]; then
+  if [[ "$shared_capacity" == true ]]; then
+    scope_args+=(--shared-capacity-only)
+  elif [[ "$arm64_enabled" == true ]]; then
     scope_args+=(--arm64-container-build-only)
   elif [[ "$candidate_enabled" == true ]]; then
     scope_args+=(--candidate-only)

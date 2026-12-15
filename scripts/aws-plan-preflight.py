@@ -52,6 +52,10 @@ CANDIDATE_ADDRESS_PREFIXES = (
     "aws_autoscaling_group_tag.candidate_template_ephemeral_storage",
 )
 
+SHARED_CAPACITY_ADDRESSES = {
+    'aws_eks_node_group.runner["compute"]',
+    'aws_eks_node_group.runner["container_build"]',
+}
 ARM64_NODE_GROUP_ADDRESS = 'aws_eks_node_group.runner["container_build_arm64"]'
 ARM64_ADDRESS_PREFIXES = (
     ARM64_NODE_GROUP_ADDRESS,
@@ -98,7 +102,7 @@ def planned_resources(module):
         yield from planned_resources(child)
 
 
-def arm64_maximum_only(change: dict) -> bool:
+def node_group_maximum_only(change: dict) -> bool:
     before, after = change.get("before"), change.get("after")
     if not isinstance(before, dict) or not isinstance(after, dict):
         return False
@@ -134,6 +138,7 @@ def validate_plan(
     allow_destroy: bool = False,
     candidate_only: bool = False,
     arm64_container_build_only: bool = False,
+    shared_capacity_only: bool = False,
 ) -> None:
     provider_config = plan.get("configuration", {}).get("provider_config", {})
     provider_names = {
@@ -165,13 +170,21 @@ def validate_plan(
                 f"change is outside the AWS candidate node-group path: {address}"
             )
 
+        if shared_capacity_only and actions != ["no-op"] and not (
+            address in SHARED_CAPACITY_ADDRESSES
+            and resource_type == "aws_eks_node_group"
+            and actions == ["update"]
+            and node_group_maximum_only(change["change"])
+        ):
+            raise PlanError(f"change is outside the shared AWS pool maximum update: {address}")
+
         if arm64_container_build_only and actions != ["no-op"]:
             creation = actions == ["create"] and address.startswith(ARM64_ADDRESS_PREFIXES)
             capacity_update = (
                 actions == ["update"]
                 and address == ARM64_NODE_GROUP_ADDRESS
                 and resource_type == "aws_eks_node_group"
-                and arm64_maximum_only(change["change"])
+                and node_group_maximum_only(change["change"])
             )
             if not (creation or capacity_update):
                 raise PlanError(
@@ -221,6 +234,7 @@ def main(argv: list[str] | None = None) -> int:
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--candidate-only", action="store_true")
     scope.add_argument("--arm64-container-build-only", action="store_true")
+    scope.add_argument("--shared-capacity-only", action="store_true")
     args = parser.parse_args(argv)
     try:
         validate_plan(
@@ -228,6 +242,7 @@ def main(argv: list[str] | None = None) -> int:
             allow_destroy=args.allow_destroy,
             candidate_only=args.candidate_only,
             arm64_container_build_only=args.arm64_container_build_only,
+            shared_capacity_only=args.shared_capacity_only,
         )
     except PlanError as exc:
         print(f"AWS plan rejected: {exc}", file=sys.stderr)

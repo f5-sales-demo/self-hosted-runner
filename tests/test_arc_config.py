@@ -193,7 +193,7 @@ class ArcConfigTests(unittest.TestCase):
             with self.subTest(repository=path.name):
                 expected = MODULE.load_config(path, ROOT)
                 if path.name == "xcsh.yaml":
-                    bounds = {"compute": (4, 12), "container-build": (3, 5)}
+                    bounds = {"socketless": (10, 16), "compute": (4, 16), "container-build": (3, 9)}
                     for spec in expected["scale_sets"]:
                         if spec["profile"] in bounds:
                             base, aws = bounds[spec["profile"]]
@@ -221,7 +221,7 @@ class ArcConfigTests(unittest.TestCase):
                     config_path.write_text(json.dumps(config))
                     with self.assertRaises(MODULE.ConfigError):
                         MODULE.load_config(config_path, ROOT, aws=True)
-            original["scale_sets"][0]["aws_max_runners"] = 10
+            original["scale_sets"][-1]["aws_max_runners"] = 16
             config_path.write_text(json.dumps(original))
             with self.assertRaises(MODULE.ConfigError):
                 MODULE.load_config(config_path, ROOT, aws=True)

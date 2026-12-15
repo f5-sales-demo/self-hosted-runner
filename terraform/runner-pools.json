@@ -60,18 +60,18 @@
     "initial_maximum_vcpus": 492,
     "initial_quota_floor": 615,
     "aws_compute_minimum": 1,
-    "aws_compute_maximum": 16,
-    "aws_initial_maximum_vcpus": 684,
-    "aws_initial_quota_floor": 880,
-    "aws_candidate_maximum_vcpus": 716,
-    "aws_candidate_quota_floor": 920,
+    "aws_compute_maximum": 20,
+    "aws_initial_maximum_vcpus": 812,
+    "aws_initial_quota_floor": 1040,
+    "aws_candidate_maximum_vcpus": 844,
+    "aws_candidate_quota_floor": 1080,
     "aws_arm64_container_build_maximum": 4,
     "aws_arm64_container_build_quota_per_node": 20,
     "density_enabled_maximum_vcpus": 652,
     "density_enabled_quota_floor": 815,
-    "aws_density_enabled_maximum_vcpus": 844,
-    "aws_density_enabled_quota_floor": 1055,
+    "aws_density_enabled_maximum_vcpus": 972,
+    "aws_density_enabled_quota_floor": 1215,
     "minimum_headroom_ratio": 0.2,
-    "aws_container_build_maximum": 10
+    "aws_container_build_maximum": 14
   }
 }

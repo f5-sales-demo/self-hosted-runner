@@ -173,6 +173,24 @@ class AwsPlanPreflightTests(unittest.TestCase):
         with self.assertRaisesRegex(MODULE.PlanError, "outside the ARM64"):
             MODULE.validate_plan(value, arm64_container_build_only=True)
 
+    def test_shared_capacity_scope_accepts_only_shared_pool_maximum_updates(self) -> None:
+        value = plan(resource_type="aws_eks_node_group", actions=["update"])
+        resource_change = value["resource_changes"][0]
+        change = resource_change["change"]
+        before = {"scaling_config": [{"min_size": 1, "desired_size": 16, "max_size": 16}]}
+        change.update(before=before, after={"scaling_config": [{"min_size": 1, "desired_size": 16, "max_size": 20}]})
+        for pool in ("compute", "container_build"):
+            resource_change["address"] = f'aws_eks_node_group.runner["{pool}"]'
+            MODULE.validate_plan(value, shared_capacity_only=True)
+
+        resource_change["address"] = MODULE.ARM64_NODE_GROUP_ADDRESS
+        with self.assertRaisesRegex(MODULE.PlanError, "outside the shared AWS"):
+            MODULE.validate_plan(value, shared_capacity_only=True)
+        resource_change["address"] = 'aws_eks_node_group.runner["compute"]'
+        change["after"]["scaling_config"][0]["desired_size"] = 20
+        with self.assertRaisesRegex(MODULE.PlanError, "outside the shared AWS"):
+            MODULE.validate_plan(value, shared_capacity_only=True)
+
     def test_arm64_scope_rejects_unrelated_changes(self) -> None:
         with self.assertRaisesRegex(MODULE.PlanError, "outside the ARM64"):
             MODULE.validate_plan(plan(), arm64_container_build_only=True)
