@@ -51,14 +51,16 @@ jobs:
           persist-credentials: false
       - name: Build and verify the image that will be published
         run: bash scripts/build-arm64-container-runner.sh "$IMAGE:sha-${GITHUB_SHA}-container-build-arm64"
+      - name: Authenticate to GHCR for publication and attestation
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
       - name: Publish the verified image and recover its immutable digest
         id: image
-        env:
-          TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
-          printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           tag="$IMAGE:sha-${GITHUB_SHA}-container-build-arm64"
           tested_id=$(docker image inspect --format '{{.Id}}' "$tag")
           docker push "$tag"
