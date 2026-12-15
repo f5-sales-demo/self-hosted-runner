@@ -157,3 +157,16 @@ for config in "$@"; do
 
   done < <(jq -c '.scale_sets[]' <<<"$config_json")
 done
+
+# The ARM64 scale set is opt-in and has its own image and node group.
+arm64_values="$tmpdir/xcsh-container-build-arm64-values.yaml"
+arm64_manifest="$tmpdir/xcsh-container-build-arm64.yaml"
+sed "s|ARM64_RUNNER_IMAGE_REQUIRED|$runner_image|g" arc/container-build-arm64-values.yaml >"$arm64_values"
+helm lint "$scale_set_chart" -f "$arm64_values" >/dev/null
+helm template xcsh-container-build-arm64 "$scale_set_chart" \
+  --namespace arc-runners-xcsh-container-build-arm64 -f "$arm64_values" >"$arm64_manifest"
+grep -Fq 'githubConfigUrl: https://github.com/f5-sales-demo/xcsh' "$arm64_manifest"
+grep -Fq 'kubernetes.io/arch: arm64' "$arm64_manifest"
+grep -Fq 'runner-profile: container-build-arm64' "$arm64_manifest"
+grep -Fq 'maxRunners: 1' "$arm64_manifest"
+test "$(grep -Fc "$runner_image" "$arm64_manifest")" -eq 2

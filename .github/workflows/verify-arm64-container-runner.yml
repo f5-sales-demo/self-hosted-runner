@@ -6,14 +6,21 @@ on:
     paths:
       - Dockerfile.arm64-container-build
       - arc/container-build-arm64-values.yaml
+      - scripts/build-arm64-container-runner.sh
       - .github/workflows/verify-arm64-container-runner.yml
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the tested image from main to GHCR
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   verify:
+    if: github.event_name != 'workflow_dispatch' || !inputs.publish
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:
@@ -21,24 +28,54 @@ jobs:
         with:
           persist-credentials: false
       - name: Build and verify the ARM64 runner image
-        shell: bash
+        run: bash scripts/build-arm64-container-runner.sh local/xcsh-runner-arm64:test
+
+  publish:
+    if: github.repository == 'f5-sales-demo/self-hosted-runner' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      artifact-metadata: write
+      id-token: write
+    concurrency:
+      group: publish-xcsh-runner-arm64
+      cancel-in-progress: false
+    env:
+      IMAGE: ghcr.io/f5-sales-demo/self-hosted-runner
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build and verify the image that will be published
+        run: bash scripts/build-arm64-container-runner.sh "$IMAGE:sha-${GITHUB_SHA}-container-build-arm64"
+      - name: Publish the verified image and recover its immutable digest
+        id: image
+        env:
+          TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          test "$(uname -m)" = aarch64
-          docker build --platform linux/arm64 \
-            --file Dockerfile.arm64-container-build --tag local/xcsh-runner-arm64:test .
-          test "$(docker image inspect --format '{{.Architecture}}' local/xcsh-runner-arm64:test)" = arm64
-          docker run --rm --read-only --network none --user 1001 \
-            --cap-drop ALL --security-opt no-new-privileges \
-            local/xcsh-runner-arm64:test /bin/bash -ec '
-              test "$(id -u)" = 1001
-              ! command -v sudo
-              test "$(uname -m)" = aarch64
-              test -x /home/runner/run.sh
-              test -x /home/runner/bin/Runner.Listener
-              git lfs version
-              python3 --version
-              jq --version
-              docker --version
-              docker buildx version
-            '
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          tag="$IMAGE:sha-${GITHUB_SHA}-container-build-arm64"
+          tested_id=$(docker image inspect --format '{{.Id}}' "$tag")
+          docker push "$tag"
+          digest=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$tag" | jq -er '.digest')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          reference="$IMAGE@$digest"
+          docker pull --platform linux/arm64 "$reference"
+          test "$(docker image inspect --format '{{.Id}}' "$reference")" = "$tested_id"
+          printf 'digest=%s\n' "$digest" >> "$GITHUB_OUTPUT"
+      - name: Attest the verified image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.image.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: true
+      - name: Record the deployment reference
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: printf 'ARM64 runner image\n\n%s@%s\n' "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
