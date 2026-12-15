@@ -52,6 +52,13 @@ CANDIDATE_ADDRESS_PREFIXES = (
     "aws_autoscaling_group_tag.candidate_template_ephemeral_storage",
 )
 
+ARM64_NODE_GROUP_ADDRESS = 'aws_eks_node_group.runner["container_build_arm64"]'
+ARM64_ADDRESS_PREFIXES = (
+    ARM64_NODE_GROUP_ADDRESS,
+    'aws_launch_template.node["container_build_arm64"]',
+    'aws_autoscaling_group_tag.runner_discovery["container_build_arm64:',
+)
+
 
 class PlanError(ValueError):
     pass
@@ -85,15 +92,18 @@ def walk(value):
             yield from walk(nested)
 
 
-def planned_resource_values(module):
-    for resource in module.get("resources", []):
-        yield resource.get("values", {})
+def planned_resources(module):
+    yield from module.get("resources", [])
     for child in module.get("child_modules", []):
-        yield from planned_resource_values(child)
+        yield from planned_resources(child)
 
 
 def validate_plan(
-    plan: dict, *, allow_destroy: bool = False, candidate_only: bool = False
+    plan: dict,
+    *,
+    allow_destroy: bool = False,
+    candidate_only: bool = False,
+    arm64_container_build_only: bool = False,
 ) -> None:
     provider_config = plan.get("configuration", {}).get("provider_config", {})
     provider_names = {
@@ -125,9 +135,18 @@ def validate_plan(
                 f"change is outside the AWS candidate node-group path: {address}"
             )
 
+        if arm64_container_build_only and actions != ["no-op"]:
+            if actions != ["create"] or not address.startswith(ARM64_ADDRESS_PREFIXES):
+                raise PlanError(f"change is outside the ARM64 pool creation: {address}")
+
     root_module = plan.get("planned_values", {}).get("root_module", {})
-    for values in planned_resource_values(root_module):
-        for item in walk(values):
+    for resource in planned_resources(root_module):
+        expected_ami = (
+            "AL2023_ARM_64_STANDARD"
+            if resource.get("address") == ARM64_NODE_GROUP_ADDRESS
+            else "AL2023_x86_64_STANDARD"
+        )
+        for item in walk(resource.get("values", {})):
             if (
                 item.get("map_public_ip_on_launch") is True
                 or item.get("associate_public_ip_address") is True
@@ -137,7 +156,7 @@ def validate_plan(
                 raise PlanError("the EKS public API cannot be open to the Internet")
             if item.get("capacity_type") == "SPOT":
                 raise PlanError("Spot node capacity is forbidden")
-            if "ami_type" in item and item["ami_type"] != "AL2023_x86_64_STANDARD":
+            if "ami_type" in item and item["ami_type"] != expected_ami:
                 raise PlanError("node groups must use pinned AL2023 images")
             if (
                 "release_version" in item
@@ -160,13 +179,16 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("plan_json", type=Path)
     parser.add_argument("--allow-destroy", action="store_true")
-    parser.add_argument("--candidate-only", action="store_true")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--candidate-only", action="store_true")
+    scope.add_argument("--arm64-container-build-only", action="store_true")
     args = parser.parse_args(argv)
     try:
         validate_plan(
             strict_json(args.plan_json),
             allow_destroy=args.allow_destroy,
             candidate_only=args.candidate_only,
+            arm64_container_build_only=args.arm64_container_build_only,
         )
     except PlanError as exc:
         print(f"AWS plan rejected: {exc}", file=sys.stderr)

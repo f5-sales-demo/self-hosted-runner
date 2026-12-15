@@ -48,7 +48,10 @@ locals {
   selected_maximum_vcpus = local.contract.pools.system.maximum * local.contract.pools.system.vcpus + sum([
     for pool in values(local.enabled_runner_pools) : pool.maximum * pool.vcpus
   ])
-  required_vcpu_quota = var.enable_compute_32_vcpu_candidate ? local.contract.capacity.aws_candidate_quota_floor : local.contract.capacity.aws_initial_quota_floor
+  required_vcpu_quota = (
+    (var.enable_compute_32_vcpu_candidate ? local.contract.capacity.aws_candidate_quota_floor : local.contract.capacity.aws_initial_quota_floor) +
+    (var.enable_xcsh_arm64_container_build ? local.contract.capacity.aws_arm64_container_build_quota_increment : 0)
+  )
   expected_maximum_vcpus = (
     (var.enable_compute_32_vcpu_candidate ? local.contract.capacity.aws_candidate_maximum_vcpus : local.contract.capacity.aws_initial_maximum_vcpus) +
     (var.enable_xcsh_arm64_container_build ? local.xcsh_arm64_container_build.maximum * local.xcsh_arm64_container_build.vcpus : 0)

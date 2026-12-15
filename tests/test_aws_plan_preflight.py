@@ -126,6 +126,27 @@ class AwsPlanPreflightTests(unittest.TestCase):
         )
         MODULE.validate_plan(value, candidate_only=True)
 
+    def test_arm64_ami_allowed_only_for_the_dedicated_node_group(self) -> None:
+        value = plan(
+            resource_type="aws_eks_node_group",
+            values={"ami_type": "AL2023_ARM_64_STANDARD"},
+        )
+        with self.assertRaisesRegex(MODULE.PlanError, "pinned AL2023"):
+            MODULE.validate_plan(value)
+
+        value["resource_changes"][0]["address"] = MODULE.ARM64_NODE_GROUP_ADDRESS
+        resource = value["planned_values"]["root_module"]["resources"][0]
+        resource["address"] = MODULE.ARM64_NODE_GROUP_ADDRESS
+        MODULE.validate_plan(value, arm64_container_build_only=True)
+
+        resource["values"]["ami_type"] = "AL2023_x86_64_STANDARD"
+        with self.assertRaisesRegex(MODULE.PlanError, "pinned AL2023"):
+            MODULE.validate_plan(value, arm64_container_build_only=True)
+
+    def test_arm64_scope_rejects_unrelated_changes(self) -> None:
+        with self.assertRaisesRegex(MODULE.PlanError, "outside the ARM64"):
+            MODULE.validate_plan(plan(), arm64_container_build_only=True)
+
 
 if __name__ == "__main__":
     unittest.main()
