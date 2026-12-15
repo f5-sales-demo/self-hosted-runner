@@ -168,7 +168,8 @@ helm template xcsh-container-build-arm64 "$scale_set_chart" \
 grep -Fq 'githubConfigUrl: https://github.com/f5-sales-demo/xcsh' "$arm64_manifest"
 grep -Fq 'kubernetes.io/arch: arm64' "$arm64_manifest"
 grep -Fq 'runner-profile: container-build-arm64' "$arm64_manifest"
-grep -Fq 'maxRunners: 1' "$arm64_manifest"
+arm64_maximum=$(jq -er '.capacity.aws_arm64_container_build_maximum' terraform/runner-pools.json)
+grep -Eq "^  maxRunners: ${arm64_maximum}$" "$arm64_manifest"
 grep -Fq 'name: listener' "$arm64_manifest"
 grep -Eq '^ +subPath: home$' "$arm64_manifest"
 grep -Fq 'subPath: home/_tmp' "$arm64_manifest"

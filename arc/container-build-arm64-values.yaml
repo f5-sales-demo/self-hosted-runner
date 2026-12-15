@@ -3,7 +3,7 @@ githubConfigUrl: https://github.com/f5-sales-demo/xcsh
 githubConfigSecret: arc-github-app
 runnerScaleSetName: xcsh-container-build-arm64
 minRunners: 0
-maxRunners: 1
+maxRunners: 4
 controllerServiceAccount:
   namespace: arc-systems
   name: arc-gha-rs-controller

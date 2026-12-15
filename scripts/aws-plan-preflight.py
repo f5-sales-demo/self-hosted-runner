@@ -98,6 +98,36 @@ def planned_resources(module):
         yield from planned_resources(child)
 
 
+def arm64_maximum_only(change: dict) -> bool:
+    before, after = change.get("before"), change.get("after")
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return False
+    if any(
+        value is True
+        for item in walk(change.get("after_unknown", {}))
+        for value in item.values()
+    ):
+        return False
+    previous, following = before.get("scaling_config"), after.get("scaling_config")
+    if not all(
+        isinstance(config, list) and len(config) == 1 and isinstance(config[0], dict)
+        for config in (previous, following)
+    ):
+        return False
+
+    old_maximum, new_maximum = previous[0].get("max_size"), following[0].get("max_size")
+    if (
+        type(old_maximum) is not int
+        or type(new_maximum) is not int
+        or min(old_maximum, new_maximum) < 1
+        or old_maximum == new_maximum
+    ):
+        return False
+
+    expected = {**before, "scaling_config": [{**previous[0], "max_size": new_maximum}]}
+    return expected == after
+
+
 def validate_plan(
     plan: dict,
     *,
@@ -136,8 +166,17 @@ def validate_plan(
             )
 
         if arm64_container_build_only and actions != ["no-op"]:
-            if actions != ["create"] or not address.startswith(ARM64_ADDRESS_PREFIXES):
-                raise PlanError(f"change is outside the ARM64 pool creation: {address}")
+            creation = actions == ["create"] and address.startswith(ARM64_ADDRESS_PREFIXES)
+            capacity_update = (
+                actions == ["update"]
+                and address == ARM64_NODE_GROUP_ADDRESS
+                and resource_type == "aws_eks_node_group"
+                and arm64_maximum_only(change["change"])
+            )
+            if not (creation or capacity_update):
+                raise PlanError(
+                    f"change is outside the ARM64 pool creation or maximum update: {address}"
+                )
 
     root_module = plan.get("planned_values", {}).get("root_module", {})
     for resource in planned_resources(root_module):

@@ -28,8 +28,9 @@ capacity="$repo_root/terraform/runner-pools.json"
 required_vcpu_quota=$(jq -er --arg key "$quota_key" '.capacity[$key]' "$capacity")
 if [[ "$arm64_enabled" == true ]]; then
   instance_types+=(m7g.4xlarge)
-  arm64_quota_increment=$(jq -er '.capacity.aws_arm64_container_build_quota_increment' "$capacity")
-  (( required_vcpu_quota += arm64_quota_increment ))
+  arm64_maximum=$(jq -er '.capacity.aws_arm64_container_build_maximum' "$capacity")
+  arm64_quota_per_node=$(jq -er '.capacity.aws_arm64_container_build_quota_per_node' "$capacity")
+  (( required_vcpu_quota += arm64_maximum * arm64_quota_per_node ))
 fi
 tmpdir=$(mktemp -d)
 trap 'rm -rf -- "$tmpdir"' EXIT

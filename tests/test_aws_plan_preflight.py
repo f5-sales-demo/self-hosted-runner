@@ -143,6 +143,36 @@ class AwsPlanPreflightTests(unittest.TestCase):
         with self.assertRaisesRegex(MODULE.PlanError, "pinned AL2023"):
             MODULE.validate_plan(value, arm64_container_build_only=True)
 
+    def test_arm64_scope_accepts_only_the_dedicated_maximum_update(self) -> None:
+        value = plan(resource_type="aws_eks_node_group", actions=["update"])
+        resource_change = value["resource_changes"][0]
+        resource_change["address"] = MODULE.ARM64_NODE_GROUP_ADDRESS
+        before = {
+            "scaling_config": [{"min_size": 0, "desired_size": 1, "max_size": 1}],
+            "ami_type": "AL2023_ARM_64_STANDARD",
+        }
+        after = {**before, "scaling_config": [{**before["scaling_config"][0], "max_size": 4}]}
+        resource_change["change"].update(before=before, after=after)
+        MODULE.validate_plan(value, arm64_container_build_only=True)
+
+        for updated in (
+            {**after, "ami_type": "AL2023_x86_64_STANDARD"},
+            {**after, "scaling_config": [{**after["scaling_config"][0], "desired_size": 4}]},
+            {**after, "scaling_config": [{**after["scaling_config"][0], "min_size": 1}]},
+            {**after, "scaling_config": [{**after["scaling_config"][0], "max_size": None}]},
+        ):
+            with self.subTest(updated=updated):
+                resource_change["change"]["after"] = updated
+                with self.assertRaisesRegex(MODULE.PlanError, "outside the ARM64"):
+                    MODULE.validate_plan(value, arm64_container_build_only=True)
+
+        resource_change["change"].update(
+            after=after,
+            after_unknown={"scaling_config": [{"max_size": True}]},
+        )
+        with self.assertRaisesRegex(MODULE.PlanError, "outside the ARM64"):
+            MODULE.validate_plan(value, arm64_container_build_only=True)
+
     def test_arm64_scope_rejects_unrelated_changes(self) -> None:
         with self.assertRaisesRegex(MODULE.PlanError, "outside the ARM64"):
             MODULE.validate_plan(plan(), arm64_container_build_only=True)
