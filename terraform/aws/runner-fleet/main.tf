@@ -30,16 +30,29 @@ locals {
     local.contract.pools.compute_32_vcpu_density_candidate,
     { enabled = true, maximum = 1 },
   )
+  xcsh_arm64_container_build = merge(local.contract.pools.container_build, {
+    profile           = "container-build-arm64"
+    minimum           = 0
+    maximum           = 1
+    aws_instance_type = "m7g.4xlarge"
+  })
   enabled_runner_pools = merge(
     local.base_enabled_runner_pools,
     var.enable_compute_32_vcpu_candidate ? {
       compute_32_vcpu_density_candidate = local.compute_32_vcpu_candidate
+    } : {},
+    var.enable_xcsh_arm64_container_build ? {
+      container_build_arm64 = local.xcsh_arm64_container_build
     } : {},
   )
   selected_maximum_vcpus = local.contract.pools.system.maximum * local.contract.pools.system.vcpus + sum([
     for pool in values(local.enabled_runner_pools) : pool.maximum * pool.vcpus
   ])
   required_vcpu_quota = var.enable_compute_32_vcpu_candidate ? local.contract.capacity.aws_candidate_quota_floor : local.contract.capacity.aws_initial_quota_floor
+  expected_maximum_vcpus = (
+    (var.enable_compute_32_vcpu_candidate ? local.contract.capacity.aws_candidate_maximum_vcpus : local.contract.capacity.aws_initial_maximum_vcpus) +
+    (var.enable_xcsh_arm64_container_build ? local.xcsh_arm64_container_build.maximum * local.xcsh_arm64_container_build.vcpus : 0)
+  )
   cluster_autoscaler_tags = {
     "k8s.io/cluster-autoscaler/enabled"             = "true"
     "k8s.io/cluster-autoscaler/${var.cluster_name}" = "owned"
@@ -79,7 +92,7 @@ check "availability_zones" {
 check "capacity_contract" {
   assert {
     condition = (
-      local.selected_maximum_vcpus == (var.enable_compute_32_vcpu_candidate ? local.contract.capacity.aws_candidate_maximum_vcpus : local.contract.capacity.aws_initial_maximum_vcpus) &&
+      local.selected_maximum_vcpus == local.expected_maximum_vcpus &&
       local.required_vcpu_quota >= ceil(local.selected_maximum_vcpus / (1 - local.contract.capacity.minimum_headroom_ratio))
     )
     error_message = "AWS runner capacity must match the configured fleet ceiling and retain the required quota headroom."
@@ -404,7 +417,7 @@ resource "aws_eks_node_group" "runner" {
   subnet_ids      = values(aws_subnet.private)[*].id
   version         = var.kubernetes_version
   release_version = var.node_release_version
-  ami_type        = "AL2023_x86_64_STANDARD"
+  ami_type        = each.key == "container_build_arm64" ? "AL2023_ARM_64_STANDARD" : "AL2023_x86_64_STANDARD"
   capacity_type   = "ON_DEMAND"
   instance_types  = [each.value.aws_instance_type]
 

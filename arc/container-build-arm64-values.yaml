@@ -1,0 +1,127 @@
+---
+githubConfigUrl: https://github.com/f5-sales-demo/xcsh
+githubConfigSecret: arc-github-app
+runnerScaleSetName: xcsh-container-build-arm64
+minRunners: 0
+maxRunners: 1
+controllerServiceAccount:
+  namespace: arc-systems
+  name: arc-gha-rs-controller
+listenerTemplate:
+  spec:
+    nodeSelector:
+      runner-profile: system
+    tolerations:
+      - key: CriticalAddonsOnly
+        operator: Exists
+        effect: NoSchedule
+template:
+  spec:
+    automountServiceAccountToken: false
+    nodeSelector:
+      runner-profile: container-build-arm64
+      kubernetes.io/arch: arm64
+    tolerations:
+      - key: runner-profile
+        operator: Equal
+        value: container-build-arm64
+        effect: NoSchedule
+    securityContext:
+      fsGroup: 123
+    initContainers:
+      - name: init-runner-runtime
+        image: ARM64_RUNNER_IMAGE_REQUIRED
+        command: [/bin/bash, -ec]
+        args:
+          - >-
+            umask 077;
+            cp -a --no-preserve=ownership /home/runner/. /runner-runtime/ &&
+            install -d -m 0700 /runner-runtime/_tmp /runner-runtime/_temp /runner-runtime/_tool
+        securityContext:
+          runAsUser: 1001
+          runAsNonRoot: true
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+        volumeMounts:
+          - name: runner-runtime
+            mountPath: /runner-runtime
+      - name: dind
+        image: docker.io/library/docker@sha256:1cf1cad2a305cb46c39d4b5d2920508fe8a4b81a8dcd2963cae3d72f7f3c8ae3
+        command: [dockerd]
+        args: [--host=unix:///var/run/docker.sock, --group=123]
+        env:
+          - name: DOCKER_TLS_CERTDIR
+            value: ""
+        restartPolicy: Always
+        securityContext:
+          privileged: true
+        startupProbe:
+          exec:
+            command: [docker, info]
+          periodSeconds: 5
+          failureThreshold: 24
+        resources:
+          requests:
+            cpu: "9"
+            memory: 24Gi
+          limits:
+            cpu: "10"
+            memory: 32Gi
+        volumeMounts:
+          - name: work
+            mountPath: /home/runner/_work
+          - name: dind-sock
+            mountPath: /var/run
+          - name: dind-storage
+            mountPath: /var/lib/docker
+    containers:
+      - name: runner
+        image: ARM64_RUNNER_IMAGE_REQUIRED
+        command: [/home/runner/run.sh]
+        env:
+          - name: HOME
+            value: /home/runner
+          - name: DOCKER_HOST
+            value: unix:///var/run/docker.sock
+          - name: RUNNER_TOOL_CACHE
+            value: /home/runner/_tool
+          - name: RUNNER_TEMP
+            value: /home/runner/_temp
+        resources:
+          requests:
+            cpu: "4"
+            memory: 8Gi
+          limits:
+            cpu: "4"
+            memory: 12Gi
+        securityContext:
+          runAsUser: 1001
+          runAsNonRoot: true
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: [ALL]
+        volumeMounts:
+          - name: runner-runtime
+            mountPath: /home/runner
+          - name: work
+            mountPath: /home/runner/_work
+          - name: runner-runtime
+            mountPath: /tmp
+            subPath: _tmp
+          - name: dind-sock
+            mountPath: /var/run
+    volumes:
+      - name: runner-runtime
+        emptyDir:
+          sizeLimit: 20Gi
+      - name: work
+        emptyDir:
+          sizeLimit: 40Gi
+      - name: dind-sock
+        emptyDir: {}
+      - name: dind-storage
+        emptyDir:
+          sizeLimit: 90Gi

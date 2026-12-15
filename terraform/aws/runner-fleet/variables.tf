@@ -85,6 +85,12 @@ variable "enable_compute_32_vcpu_candidate" {
   default     = false
 }
 
+variable "enable_xcsh_arm64_container_build" {
+  description = "Create the zero-minimum native ARM64 container-build pool for xcsh."
+  type        = bool
+  default     = false
+}
+
 variable "addon_versions" {
   description = "Pinned EKS managed add-on versions validated by preflight."
   type        = map(string)

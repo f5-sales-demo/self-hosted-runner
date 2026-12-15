@@ -1,0 +1,43 @@
+---
+name: Verify ARM64 container runner image
+
+on:
+  pull_request:
+    paths:
+      - Dockerfile.arm64-container-build
+      - arc/container-build-arm64-values.yaml
+      - .github/workflows/verify-arm64-container-runner.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build and verify the ARM64 runner image
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          docker build --platform linux/arm64 \
+            --file Dockerfile.arm64-container-build --tag local/xcsh-runner-arm64:test .
+          test "$(docker image inspect --format '{{.Architecture}}' local/xcsh-runner-arm64:test)" = arm64
+          docker run --rm --read-only --network none --user 1001 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            local/xcsh-runner-arm64:test /bin/bash -ec '
+              test "$(id -u)" = 1001
+              test "$(uname -m)" = aarch64
+              test -x /home/runner/run.sh
+              test -x /home/runner/bin/Runner.Listener
+              git lfs version
+              python3 --version
+              jq --version
+              docker --version
+              docker buildx version
+            '
