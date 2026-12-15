@@ -12,15 +12,15 @@ GitHub OIDC apply workflow, or new operator role is created.
 - EKS 1.35 uses restricted public plus private API access, AL2023 release
   `1.35.7-20260911`, encrypted 128-GiB gp3 roots, IMDSv2, On-Demand capacity,
   API-only access entries, KMS secret encryption, and 30-day control-plane logs.
-- The AWS compute pool keeps one warm node and supports up to 22 nodes while the
+- The AWS compute pool keeps one warm node and supports up to 26 nodes while the
   AWS container-build maximum is 14 nodes; the independent Azure compute pool remains scale-to-zero with maximum 9. Normal
-  enabled AWS capacity is 844 vCPUs including system nodes and requires a
-  1,080-vCPU Standard On-Demand quota. The warm `m6a.4xlarge` costs about
+  enabled AWS capacity is 908 vCPUs including system nodes and requires a
+  1,160-vCPU Standard On-Demand quota. The warm `m6a.4xlarge` costs about
   $0.6912/node-hour ($497.66 per 720 hours), before EKS and other service costs.
   Setting
   `enable_compute_32_vcpu_candidate=true` adds exactly one scale-to-zero
-  `c6a.8xlarge` node group, raising maximum capacity to 876 vCPUs and the
-  required quota floor to 1,120 vCPUs. The candidate remains opt-in.
+  `c6a.8xlarge` node group, raising maximum capacity to 940 vCPUs and the
+  required quota floor to 1,200 vCPUs. The candidate remains opt-in.
 - ECR repositories use immutable tags, scan on push, KMS encryption, and the
   node role's read-only ECR permissions.
 
@@ -56,7 +56,7 @@ its key is exactly `aws/runner-fleet.tfstate`.
 ## Reviewed saved-plan deployment
 
 Request and wait for Elastic IP quota 8 before fleet planning. The preflight
-also requires 1,080 Standard On-Demand vCPUs when the candidate is off, or 1,120
+also requires 1,160 Standard On-Demand vCPUs when the candidate is off, or 1,200
 when it is on, three unused EIP slots, all required instance offerings
 (including `c6a.8xlarge` in all three AZs when enabled), service-linked roles,
 EKS/add-on/AMI availability, the expected account, and a non-overlapping VPC
@@ -114,15 +114,21 @@ scale set remains idle except during a monitored qualification campaign.
 
 ## AWS xcsh Linux runner capacity
 
-The AWS xcsh scale sets allow 18 compute, 16 socketless, and nine AMD64 container
-runners, with zero idle runners. The shared node maxima are 22 compute,
+The AWS xcsh scale sets allow 22 compute, 16 socketless, and nine AMD64 container
+runners, with zero idle runners. The shared node maxima are 26 compute,
 30 socketless, and 14 AMD64 container workers. The dedicated ARM64 pool retains
 its four-worker limit. Track this rollout in
-[issue #311](https://github.com/f5-sales-demo/self-hosted-runner/issues/311).
+[issue #313](https://github.com/f5-sales-demo/self-hosted-runner/issues/313).
+
+The December 15, 2026 baseline is 20 concurrent xcsh compute jobs, counting
+running and queued jobs. Both the 13:31–14:30 UTC and 14:50–15:06 UTC windows
+had a 95th percentile of 20 and a two-minute sustained peak of 20. The ARC cap
+includes two additional slots, and the EKS ceiling leaves four workers for
+other repositories when xcsh reaches that cap.
 
 With the four-worker ARM64 pool and one density candidate enabled, the fleet
-ceiling is 940 vCPUs. Confirm at least 1,200 regional Standard On-Demand vCPUs
-and `ceil((940 + non-fleet usage) / 0.8)`. Run
+ceiling is 1,004 vCPUs. Confirm at least 1,280 regional Standard On-Demand vCPUs
+and `ceil((1004 + non-fleet usage) / 0.8)`. Run
 `scripts/aws-preflight.sh --shared-capacity-only <saved-plan>` before applying
 the compute maximum increase. Confirm a fresh plan has
 no changes after applying the saved plan.
