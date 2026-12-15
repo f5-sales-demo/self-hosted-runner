@@ -32,6 +32,7 @@ jobs:
             --cap-drop ALL --security-opt no-new-privileges \
             local/xcsh-runner-arm64:test /bin/bash -ec '
               test "$(id -u)" = 1001
+              ! command -v sudo
               test "$(uname -m)" = aarch64
               test -x /home/runner/run.sh
               test -x /home/runner/bin/Runner.Listener
