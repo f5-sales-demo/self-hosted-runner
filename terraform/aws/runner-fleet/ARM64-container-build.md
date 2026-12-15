@@ -27,9 +27,9 @@ The optional EKS pool uses up to four `m7g.4xlarge` Graviton workers and scales 
 
 For an existing deployment, review a saved Terraform plan that changes only the ARM64 node group's
 maximum. Run the same AWS preflight against that plan and apply it before updating ARC. Upgrade the
-existing scale-set release with the chart version already paired with its controller and reuse the
-installed values with the new `maxRunners`. Verify the minimum remains zero and the EKS maximum and
-ARC maximum both match `terraform/runner-pools.json`.
+existing scale-set release with the chart version already paired with its controller. Pass
+`--reuse-values --set minRunners=0,maxRunners=4` so Helm renders both bounds with the same numeric
+type. Verify that the minimum remains zero and both maximums match `terraform/runner-pools.json`.
 
 ## Qualify before routing
 
