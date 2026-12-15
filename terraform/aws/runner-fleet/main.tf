@@ -33,7 +33,7 @@ locals {
   xcsh_arm64_container_build = merge(local.contract.pools.container_build, {
     profile           = "container-build-arm64"
     minimum           = 0
-    maximum           = 1
+    maximum           = local.contract.capacity.aws_arm64_container_build_maximum
     aws_instance_type = "m7g.4xlarge"
   })
   enabled_runner_pools = merge(
@@ -50,7 +50,7 @@ locals {
   ])
   required_vcpu_quota = (
     (var.enable_compute_32_vcpu_candidate ? local.contract.capacity.aws_candidate_quota_floor : local.contract.capacity.aws_initial_quota_floor) +
-    (var.enable_xcsh_arm64_container_build ? local.contract.capacity.aws_arm64_container_build_quota_increment : 0)
+    (var.enable_xcsh_arm64_container_build ? local.xcsh_arm64_container_build.maximum * local.contract.capacity.aws_arm64_container_build_quota_per_node : 0)
   )
   expected_maximum_vcpus = (
     (var.enable_compute_32_vcpu_candidate ? local.contract.capacity.aws_candidate_maximum_vcpus : local.contract.capacity.aws_initial_maximum_vcpus) +
