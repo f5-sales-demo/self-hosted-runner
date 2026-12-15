@@ -70,7 +70,7 @@
     "https://github.com/f5-sales-demo/xcsh": {
       "socketless": 16,
       "container-build": 9,
-      "compute": 18
+      "compute": 22
     }
   },
   "repository_limits": {

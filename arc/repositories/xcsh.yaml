@@ -29,7 +29,7 @@
       "values": "arc/compute-values.yaml",
       "min_runners": 0,
       "max_runners": 4,
-      "aws_max_runners": 18
+      "aws_max_runners": 22
     },
     {
       "profile": "compute-16-vcpu-candidate",
