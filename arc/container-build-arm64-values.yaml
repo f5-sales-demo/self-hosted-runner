@@ -15,6 +15,15 @@ listenerTemplate:
       - key: CriticalAddonsOnly
         operator: Exists
         effect: NoSchedule
+    containers:
+      - name: listener
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            cpu: 500m
+            memory: 512Mi
 template:
   spec:
     automountServiceAccountToken: false
@@ -35,8 +44,9 @@ template:
         args:
           - >-
             umask 077;
-            cp -a --no-preserve=ownership /home/runner/. /runner-runtime/ &&
-            install -d -m 0700 /runner-runtime/_tmp /runner-runtime/_temp /runner-runtime/_tool
+            install -d -m 0700 /runner-runtime/home &&
+            cp -a --no-preserve=ownership /home/runner/. /runner-runtime/home/ &&
+            install -d -m 0700 /runner-runtime/home/_tmp /runner-runtime/home/_temp /runner-runtime/home/_tool
         securityContext:
           runAsUser: 1001
           runAsNonRoot: true
@@ -106,11 +116,12 @@ template:
         volumeMounts:
           - name: runner-runtime
             mountPath: /home/runner
+            subPath: home
           - name: work
             mountPath: /home/runner/_work
           - name: runner-runtime
             mountPath: /tmp
-            subPath: _tmp
+            subPath: home/_tmp
           - name: dind-sock
             mountPath: /var/run
     volumes:

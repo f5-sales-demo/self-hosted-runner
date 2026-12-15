@@ -169,4 +169,7 @@ grep -Fq 'githubConfigUrl: https://github.com/f5-sales-demo/xcsh' "$arm64_manife
 grep -Fq 'kubernetes.io/arch: arm64' "$arm64_manifest"
 grep -Fq 'runner-profile: container-build-arm64' "$arm64_manifest"
 grep -Fq 'maxRunners: 1' "$arm64_manifest"
+grep -Fq 'name: listener' "$arm64_manifest"
+grep -Eq '^ +subPath: home$' "$arm64_manifest"
+grep -Fq 'subPath: home/_tmp' "$arm64_manifest"
 test "$(grep -Fc "$runner_image" "$arm64_manifest")" -eq 2

@@ -130,8 +130,8 @@ class VerifiedArtifactDownloadTests(unittest.TestCase):
         self.assertEqual(len(requests), 4)
         capture = output.with_name(output.name + ".capture")
         request = json.loads((capture / "request.json").read_text())
-        self.assertEqual(
-            request["deadlineMonotonic"] - request["startedMonotonic"], 600
+        self.assertAlmostEqual(
+            request["deadlineMonotonic"] - request["startedMonotonic"], 600, places=9
         )
         for path in capture.glob("attempt-*.json"):
             argv = json.loads(path.read_text())["argv"]
