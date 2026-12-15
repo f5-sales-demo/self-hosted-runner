@@ -12,15 +12,15 @@ GitHub OIDC apply workflow, or new operator role is created.
 - EKS 1.35 uses restricted public plus private API access, AL2023 release
   `1.35.7-20260911`, encrypted 128-GiB gp3 roots, IMDSv2, On-Demand capacity,
   API-only access entries, KMS secret encryption, and 30-day control-plane logs.
-- The AWS compute pool keeps one warm node and supports up to 16 nodes while the
-  AWS container-build maximum is 10 nodes; the independent Azure compute pool remains scale-to-zero with maximum 9. Normal
-  enabled AWS capacity is 684 vCPUs including system nodes and requires a
-  880-vCPU Standard On-Demand quota. The warm `m6a.4xlarge` costs about
+- The AWS compute pool keeps one warm node and supports up to 20 nodes while the
+  AWS container-build maximum is 14 nodes; the independent Azure compute pool remains scale-to-zero with maximum 9. Normal
+  enabled AWS capacity is 812 vCPUs including system nodes and requires a
+  1,040-vCPU Standard On-Demand quota. The warm `m6a.4xlarge` costs about
   $0.6912/node-hour ($497.66 per 720 hours), before EKS and other service costs.
   Setting
   `enable_compute_32_vcpu_candidate=true` adds exactly one scale-to-zero
-  `c6a.8xlarge` node group, raising maximum capacity to 716 vCPUs and the
-  required quota floor to 920 vCPUs. The candidate remains opt-in.
+  `c6a.8xlarge` node group, raising maximum capacity to 844 vCPUs and the
+  required quota floor to 1,080 vCPUs. The candidate remains opt-in.
 - ECR repositories use immutable tags, scan on push, KMS encryption, and the
   node role's read-only ECR permissions.
 
@@ -56,7 +56,7 @@ its key is exactly `aws/runner-fleet.tfstate`.
 ## Reviewed saved-plan deployment
 
 Request and wait for Elastic IP quota 8 before fleet planning. The preflight
-also requires 880 Standard On-Demand vCPUs when the candidate is off, or 920
+also requires 1,040 Standard On-Demand vCPUs when the candidate is off, or 1,080
 when it is on, three unused EIP slots, all required instance offerings
 (including `c6a.8xlarge` in all three AZs when enabled), service-linked roles,
 EKS/add-on/AMI availability, the expected account, and a non-overlapping VPC
@@ -114,34 +114,34 @@ scale set remains idle except during a monitored qualification campaign.
 
 ## AWS xcsh Linux runner capacity
 
-The AWS xcsh compute and container-build scale sets have caps of 12 and 5
-respectively, with zero idle runners. The shared compute pool supports 16
-nodes with one warm node and a 60-minute scale-down delay. This leaves room
-for two neighboring jobs and two spare slots when xcsh uses all 12. The
-shared container-build pool supports ten nodes. Track rollout in
-[issue #299](https://github.com/f5-sales-demo/self-hosted-runner/issues/299).
+The AWS xcsh scale sets allow 16 compute, 16 socketless, and nine AMD64 container
+runners, with zero idle runners. The shared node maxima are 20 compute,
+30 socketless, and 14 AMD64 container workers. The dedicated ARM64 pool retains
+its four-worker limit. Track this rollout in
+[issue #309](https://github.com/f5-sales-demo/self-hosted-runner/issues/309).
 
-Before raising the node maximum, confirm at least 920 regional Standard
-On-Demand vCPUs and at least `ceil((716 + outside usage) / 0.8)`. Bind the AWS
-account, EKS cluster and backend to the reviewed saved plan. The sole managed
-resource change is `aws_eks_node_group.runner["compute"]` with
-`scaling_config[0].max_size` increasing to 16. The minimum stays at one.
-Apply the saved plan, verify AWS readback and confirm a fresh plan has no changes.
+With the four-worker ARM64 pool and one density candidate enabled, the fleet
+ceiling is 908 vCPUs. Confirm at least 1,160 regional Standard On-Demand vCPUs
+and `ceil((908 + non-fleet usage) / 0.8)`. Run
+`scripts/aws-preflight.sh --shared-capacity-only <saved-plan>` before applying
+the compute and AMD64 container maximum increases. Confirm a fresh plan has
+no changes after applying the saved plan.
 
-After shared ARC migration acceptance, the scoped Helm modes use the installed
-ARC 0.15.1 releases. The approved same-version rollout on ARC 0.14.2 is recorded
-in issue #299. Fleet migration remains in issue #289.
+For an installed ARC 0.14.2 release, verify the same chart digest documented in
+[rollout.md](../../docs/rollout.md#order-of-operations-enrollment-on-arc-0142-293).
+Use `--reuse-values --set minRunners=0,maxRunners=<maximum>` and compare the
+rendered scale set with the existing release before upgrading each cap.
+The normal ARC 0.15.1 deployment supports these scoped modes:
 
 ```sh
 scripts/arc-deploy.sh arc/repositories/xcsh.yaml xcsh-compute-aws
+scripts/arc-deploy.sh arc/repositories/xcsh.yaml xcsh-socketless-aws
 scripts/arc-deploy.sh arc/repositories/xcsh.yaml xcsh-container-build-aws
 ```
 
-Use ordinary CI to verify the listener is ready, queued jobs start on the
-additional runners, and the compute pool scales as demand changes. If rollback
-is needed, let active jobs finish and restore the previous AWS xcsh bounds recorded in issue #299. Restore the
-previous EKS maximum through a reviewed saved plan once shared demand fits
-within that limit.
+Verify that the listener resumes and ordinary queued jobs claim the added slots.
+For rollback, let active jobs finish and restore the previous ARC caps and
+shared EKS maxima when demand fits those limits.
 
 ## One-runner `parallel=20` qualification
 
