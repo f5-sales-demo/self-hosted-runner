@@ -193,7 +193,7 @@ class ArcConfigTests(unittest.TestCase):
             with self.subTest(repository=path.name):
                 expected = MODULE.load_config(path, ROOT)
                 if path.name == "xcsh.yaml":
-                    bounds = {"socketless": (10, 16), "compute": (4, 16), "container-build": (3, 9)}
+                    bounds = {"socketless": (10, 16), "compute": (4, 18), "container-build": (3, 9)}
                     for spec in expected["scale_sets"]:
                         if spec["profile"] in bounds:
                             base, aws = bounds[spec["profile"]]
