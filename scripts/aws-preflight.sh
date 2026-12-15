@@ -7,8 +7,13 @@ set -euo pipefail
 region=${AWS_REGION:-us-east-1}
 [[ "$region" == us-east-1 ]] || { echo "AWS_REGION must be us-east-1" >&2; exit 2; }
 candidate_enabled=${TF_VAR_enable_compute_32_vcpu_candidate:-false}
+arm64_enabled=${TF_VAR_enable_xcsh_arm64_container_build:-false}
 [[ "$candidate_enabled" =~ ^(true|false)$ ]] || {
   echo "TF_VAR_enable_compute_32_vcpu_candidate must be true or false" >&2
+  exit 2
+}
+[[ "$arm64_enabled" =~ ^(true|false)$ ]] || {
+  echo "TF_VAR_enable_xcsh_arm64_container_build must be true or false" >&2
   exit 2
 }
 for command in aws jq python3 terraform; do command -v "$command" >/dev/null; done
@@ -19,7 +24,13 @@ if [[ "$candidate_enabled" == true ]]; then
   quota_key=aws_candidate_quota_floor
   instance_types+=(c6a.8xlarge)
 fi
-required_vcpu_quota=$(jq -er --arg key "$quota_key" '.capacity[$key]' "$repo_root/terraform/runner-pools.json")
+capacity="$repo_root/terraform/runner-pools.json"
+required_vcpu_quota=$(jq -er --arg key "$quota_key" '.capacity[$key]' "$capacity")
+if [[ "$arm64_enabled" == true ]]; then
+  instance_types+=(m7g.4xlarge)
+  arm64_quota_increment=$(jq -er '.capacity.aws_arm64_container_build_quota_increment' "$capacity")
+  (( required_vcpu_quota += arm64_quota_increment ))
+fi
 tmpdir=$(mktemp -d)
 trap 'rm -rf -- "$tmpdir"' EXIT
 
@@ -62,6 +73,16 @@ aws_json "$tmpdir/ami.json" ec2 describe-images \
   echo "pinned AL2023 release 1.35.7-20260911 is unavailable" >&2
   exit 1
 }
+
+if [[ "$arm64_enabled" == true ]]; then
+  aws_json "$tmpdir/arm64-ami.json" ec2 describe-images \
+    --owners amazon \
+    --filters Name=name,Values=amazon-eks-node-al2023-arm64-standard-1.35-v20260911 Name=state,Values=available
+  jq -e '.Images | length == 1 and .[0].Architecture == "arm64"' "$tmpdir/arm64-ami.json" >/dev/null || {
+    echo "pinned ARM64 AL2023 release 1.35.7-20260911 is unavailable" >&2
+    exit 1
+  }
+fi
 
 for zone in us-east-1a us-east-1b us-east-1c; do
   for instance_type in "${instance_types[@]}"; do
@@ -113,9 +134,13 @@ if [[ $# -eq 1 ]]; then
     exit 1
   }
   jq -e . "$tmpdir/plan.json" >/dev/null
-  candidate_args=()
-  [[ "$candidate_enabled" == true ]] && candidate_args+=(--candidate-only)
-  scripts/aws-plan-preflight.py "${candidate_args[@]}" "$tmpdir/plan.json"
+  scope_args=()
+  if [[ "$arm64_enabled" == true ]]; then
+    scope_args+=(--arm64-container-build-only)
+  elif [[ "$candidate_enabled" == true ]]; then
+    scope_args+=(--candidate-only)
+  fi
+  scripts/aws-plan-preflight.py "${scope_args[@]}" "$tmpdir/plan.json"
 fi
 
 echo "AWS account, region, EKS, quota, address, VPC, and plan gates passed"
