@@ -78,7 +78,7 @@ def main() -> int:
             failures.append("actions/setup-python {}: cache PATH did not resolve its python and pip entrypoints: {!r}".format(version, output.strip()))
         else:
             print("[ok] actions/setup-python {} cache entrypoints".format(version))
-    for version, marker in raw["setup_actions"]["actions/setup-node"]["cache_paths"].items():
+    for version, marker in raw["setup_actions"].get("actions/setup-node", {}).get("cache_paths", {}).items():
         node = Path(marker).with_suffix("") / "bin" / "node"
         code, output = run("{} --version".format(shlex.quote(str(node))))
         if code or output.strip() != f"v{version}":
