@@ -173,4 +173,6 @@ grep -Eq "^  maxRunners: ${arm64_maximum}$" "$arm64_manifest"
 grep -Fq 'name: listener' "$arm64_manifest"
 grep -Eq '^ +subPath: home$' "$arm64_manifest"
 grep -Fq 'subPath: home/_tmp' "$arm64_manifest"
+grep -Fq 'value: /home/runner/_work/_tool' "$arm64_manifest"
+grep -Fq '/usr/local/libexec/prepare-runner-tool-cache' "$arm64_manifest"
 test "$(grep -Fc "$runner_image" "$arm64_manifest")" -eq 2

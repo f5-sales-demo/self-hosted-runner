@@ -102,7 +102,7 @@ template:
           - name: RUNNER_RUNTIME_DIR
             value: /home/runner/_work
           - name: RUNNER_TOOL_CACHE
-            value: /home/runner/_tool
+            value: /home/runner/_work/_tool
           - name: RUNNER_TEMP
             value: /home/runner/_temp
         resources:
