@@ -237,6 +237,18 @@ class ArcMigrationTest(unittest.TestCase):
         self.assertNotIn("secret", str(read.call_args_list).lower())
         self.assertNotIn("helm", str(read.call_args_list).lower())
 
+    def test_maintained_inventory_applies_eks_capacity_overrides(self):
+        config = json.loads((ROOT / "arc/repositories/xcsh.yaml").read_text())
+        inventory = migration.maintained_configs()
+        overrides = [item for item in config["scale_sets"] if "aws_max_runners" in item]
+        self.assertTrue(overrides)
+        for item in overrides:
+            key = f"{item['namespace']}/{item['release']}"
+            with self.subTest(release=item["release"]):
+                repository, observed = inventory[key]
+                self.assertEqual(repository, config["repository"])
+                self.assertEqual(observed["max_runners"], item["aws_max_runners"])
+
     def test_deprecated_pod_service_account_matches_canonical_name(self):
         template = self.runner()["spec"]["template"]
         spec = template["spec"]

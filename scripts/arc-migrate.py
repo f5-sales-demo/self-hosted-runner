@@ -365,7 +365,7 @@ def maintained_configs():
     validator = runpy.run_path(str(ROOT / "scripts/arc-config.py"))
     inventory = {}
     for path in sorted((ROOT / "arc/repositories").glob("*.yaml")):
-        config = validator["load_config"](path, ROOT)
+        config = validator["load_config"](path, ROOT, aws=True)
         for spec in config["scale_sets"]:
             key = spec["namespace"] + "/" + spec["release"]
             require(key not in inventory, "duplicate maintained release")
