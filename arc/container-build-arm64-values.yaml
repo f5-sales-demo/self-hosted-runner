@@ -89,12 +89,18 @@ template:
     containers:
       - name: runner
         image: ARM64_RUNNER_IMAGE_REQUIRED
-        command: [/home/runner/run.sh]
+        command: [/bin/bash, -ec]
+        args:
+          - |
+            /usr/local/libexec/prepare-runner-tool-cache
+            exec /home/runner/run.sh
         env:
           - name: HOME
             value: /home/runner
           - name: DOCKER_HOST
             value: unix:///var/run/docker.sock
+          - name: RUNNER_RUNTIME_DIR
+            value: /home/runner/_work
           - name: RUNNER_TOOL_CACHE
             value: /home/runner/_tool
           - name: RUNNER_TEMP

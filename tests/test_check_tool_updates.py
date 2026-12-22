@@ -78,3 +78,36 @@ class CheckToolUpdatesTest(unittest.TestCase):
         with patch.object(updates, "request_json", side_effect=[*inputs[:-1], {}]):
             with self.assertRaisesRegex(ValueError, "uv Linux x86_64"):
                 updates.python_release(config, "3.15.3")
+
+
+    def test_node_candidate_crosses_major_without_selecting_prereleases(self):
+        config = {
+            "actions_platforms": [["linux", "arm64"]],
+            "homebrew_bottles": ["arm64_tahoe"],
+            "image_variants": ["alpine"],
+        }
+        version = "27.0.0"
+        releases = [{"version": value} for value in ("v28.0.0-alpha.1", "v26.15.10", "v27.0.0")]
+        manifest = [{
+            "version": version,
+            "stable": True,
+            "files": [{
+                "platform": "linux",
+                "arch": "arm64",
+                "download_url": "https://github.com/actions/node-versions/releases/download/test",
+            }],
+        }]
+        brew = {"versions": {"stable": version}, "bottle": {"stable": {"files": {
+            "arm64_tahoe": {"sha256": "a" * 64},
+        }}}}
+        image = {"images": [
+            {"architecture": arch, "os": "linux", "digest": "sha256:" + "a" * 64}
+            for arch in ("amd64", "arm64")
+        ]}
+        archives = {f"node-v{version}-linux-{arch}.tar.xz" for arch in ("x64", "arm64")}
+        with patch.object(updates, "signed_node_archives", return_value=archives):
+            with patch.object(updates, "request_json", side_effect=[releases, manifest, brew, image]):
+                self.assertEqual(version, updates.node_release(config, "26.15.1"))
+            with patch.object(updates, "request_json", side_effect=[releases, manifest, brew, {}]):
+                with self.assertRaisesRegex(ValueError, "container 27.0.0-alpine"):
+                    updates.node_release(config, "26.15.1")

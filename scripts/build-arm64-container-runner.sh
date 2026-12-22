@@ -25,9 +25,19 @@ docker run --rm --read-only --network none --user 1001 \
     test -f "/opt/hostedtoolcache/Python/$1/arm64.complete"
     python3 -m venv /tmp/python-smoke
     test "$(/tmp/python-smoke/bin/python --version)" = "Python $1"
+    test "$(node --version)" = "v$2"
+    test "$(node -p process.arch)" = arm64
+    test "$(npm --version)" = "$3"
+    test -f "/opt/hostedtoolcache/node/$2/arm64.complete"
+    test "$("/opt/hostedtoolcache/node/$2/arm64/bin/node" --version)" = "v$2"
+    export RUNNER_RUNTIME_DIR=/tmp/runner-work RUNNER_TOOL_CACHE=/tmp/runner-work/_tool
+    mkdir -p "$RUNNER_RUNTIME_DIR"
+    /usr/local/libexec/prepare-runner-tool-cache
+    test -f "$RUNNER_TOOL_CACHE/node/$2/arm64.complete"
+    test "$("$RUNNER_TOOL_CACHE/node/$2/arm64/bin/node" --version)" = "v$2"
     jq --version
     rustup --version
     docker --version
     docker buildx version
     docker compose version
-  ' python-smoke "$(cat .python-version)"
+  ' toolchain-smoke "$(cat .python-version)" "$(cat .node-version)" "$(jq -er .npm catalog/node-runtime.json)"
