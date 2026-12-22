@@ -5,6 +5,10 @@ on:
   pull_request:
     paths:
       - Dockerfile.arm64-container-build
+      - .node-version
+      - catalog/node-runtime.json
+      - scripts/install-runner-node.sh
+      - scripts/prepare-runner-tool-cache.sh
       - .python-version
       - catalog/python-runtime.json
       - catalog/runner-python.lock

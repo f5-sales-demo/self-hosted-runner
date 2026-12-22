@@ -55,7 +55,9 @@ def main() -> int:
             continue
         code, output = run(tool["command"])
         expected = tool.get("expected", "")
-        if code or (expected and expected not in output):
+        exact = tool["name"] in {"node", "npm"}
+        mismatch = output.strip() != expected if exact else expected and expected not in output
+        if code or mismatch:
             failures.append("{}: command={!r} code={} output={!r}".format(tool["name"], tool["command"], code, output.strip()))
         else:
             print("[ok] {} {}".format(tool["name"], tool.get("version", "")))
@@ -76,6 +78,13 @@ def main() -> int:
             failures.append("actions/setup-python {}: cache PATH did not resolve its python and pip entrypoints: {!r}".format(version, output.strip()))
         else:
             print("[ok] actions/setup-python {} cache entrypoints".format(version))
+    for version, marker in raw["setup_actions"]["actions/setup-node"]["cache_paths"].items():
+        node = Path(marker).with_suffix("") / "bin" / "node"
+        code, output = run("{} --version".format(shlex.quote(str(node))))
+        if code or output.strip() != f"v{version}":
+            failures.append(f"actions/setup-node {version}: cache returned {output.strip()!r}")
+        else:
+            print(f"[ok] actions/setup-node {version} cache entrypoint")
     docker_code, _ = run("command -v docker")
     if args.profile == "standard" and docker_code == 0:
         failures.append("standard profile unexpectedly contains docker")

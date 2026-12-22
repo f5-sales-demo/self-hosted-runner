@@ -1,11 +1,9 @@
 # syntax=docker/dockerfile:1.7
 # Build only in the GitHub-hosted workflows in .github/workflows.
 ARG UBUNTU_IMAGE=docker.io/library/ubuntu@sha256:d78ab76437b1afc5f01e223d6bf0172763f404bb166441328845adbef44518cb
-ARG NODE_IMAGE=docker.io/library/node@sha256:d649c27dae7ba0137b3cef5dd75baa422c08dc3d9e3fc0c23dfb172dc3cc6436
 ARG DOCKER_CLI_IMAGE=docker.io/library/docker@sha256:2e7e18e61525a6ea49792681dfcdcb0676a10c25ce66b876ff0ba47bd44dd102
 
 FROM ${DOCKER_CLI_IMAGE} AS docker-cli
-FROM ${NODE_IMAGE} AS node-cli
 
 FROM ${DOCKER_CLI_IMAGE} AS super-linter-seed
 COPY --chown=1001:123 .super-linter-seed/super-linter.tar.zst /seed/super-linter.tar.zst
@@ -86,6 +84,8 @@ ARG TERRAFORM_LEGACY_VERSION=1.15.8
 ARG TERRAFORM_LEGACY_SHA256=d25ce7b6902013ad905db3d2eab0be4cd905887fe88b81a6171b8d5503c31f3d
 ARG NODE20_VERSION=20.19.6
 ARG NODE20_SHA256=c514127107ebf6e3885f793b06674574d71fe22e3df91a78c52c5a6f84b3b5b0
+ARG NODE22_VERSION=22.23.2
+ARG NODE22_SHA256=d60acfe00a2932254bb0ad20e01b0d74397a0875595de719654b214f4b03f307
 ARG NODE24_14_VERSION=24.14.1
 ARG NODE24_14_SHA256=84d38715d449447117d05c3e71acd78daa49d5b1bfa8aacf610303920c3322be
 ARG NODE24_19_VERSION=24.19.0
@@ -222,6 +222,8 @@ RUN set -eux; \
     echo "${TERRAFORM_LEGACY_SHA256}  /tmp/terraform-legacy.zip" | sha256sum --check --strict; mkdir -p "/opt/terraform/${TERRAFORM_LEGACY_VERSION}"; unzip -q /tmp/terraform-legacy.zip -d "/opt/terraform/${TERRAFORM_LEGACY_VERSION}"; \
 curl --fail --location --proto =https --proto-redir =https --tlsv1.2 --connect-timeout 20 --max-time 180 --retry 3 --retry-all-errors --retry-delay 2 --retry-max-time 600 --remove-on-error --output /tmp/node20.tar.xz "https://nodejs.org/dist/v${NODE20_VERSION}/node-v${NODE20_VERSION}-linux-x64.tar.xz"; \
     echo "${NODE20_SHA256}  /tmp/node20.tar.xz" | sha256sum --check --strict; tar --extract --xz --file /tmp/node20.tar.xz --directory /opt; \
+    curl --fail --location --proto =https --proto-redir =https --tlsv1.2 --connect-timeout 20 --max-time 180 --retry 3 --retry-all-errors --retry-delay 2 --retry-max-time 600 --remove-on-error --output /tmp/node22.tar.xz "https://nodejs.org/dist/v${NODE22_VERSION}/node-v${NODE22_VERSION}-linux-x64.tar.xz"; \
+    echo "${NODE22_SHA256}  /tmp/node22.tar.xz" | sha256sum --check --strict; tar --extract --xz --file /tmp/node22.tar.xz --directory /opt; \
     curl --fail --location --proto =https --proto-redir =https --tlsv1.2 --connect-timeout 20 --max-time 180 --retry 3 --retry-all-errors --retry-delay 2 --retry-max-time 600 --remove-on-error --output /tmp/node24-14.tar.xz "https://nodejs.org/dist/v${NODE24_14_VERSION}/node-v${NODE24_14_VERSION}-linux-x64.tar.xz"; \
     echo "${NODE24_14_SHA256}  /tmp/node24-14.tar.xz" | sha256sum --check --strict; tar --extract --xz --file /tmp/node24-14.tar.xz --directory /opt; \
     curl --fail --location --proto =https --proto-redir =https --tlsv1.2 --connect-timeout 20 --max-time 180 --retry 3 --retry-all-errors --retry-delay 2 --retry-max-time 600 --remove-on-error --output /tmp/node24-19.tar.xz "https://nodejs.org/dist/v${NODE24_19_VERSION}/node-v${NODE24_19_VERSION}-linux-x64.tar.xz"; \
@@ -264,7 +266,7 @@ curl --fail --location --proto =https --proto-redir =https --tlsv1.2 --connect-t
     echo "${HELM_SHA256}  /tmp/helm.tar.gz" | sha256sum --check --strict; tar --extract --gzip --file /tmp/helm.tar.gz --directory /tmp && install -m 0555 /tmp/linux-amd64/helm /usr/local/bin/helm; \
     curl --fail --location --proto =https --proto-redir =https --tlsv1.2 --connect-timeout 20 --max-time 180 --retry 3 --retry-all-errors --retry-delay 2 --retry-max-time 600 --remove-on-error --output /tmp/android-tools.zip "https://dl.google.com/android/repository/commandlinetools-linux-${ANDROID_TOOLS_REVISION}_latest.zip"; \
     echo "${ANDROID_TOOLS_SHA256}  /tmp/android-tools.zip" | sha256sum --check --strict; mkdir -p /opt/android-sdk/cmdline-tools/latest && unzip -q /tmp/android-tools.zip -d /tmp/android-tools && mv /tmp/android-tools/cmdline-tools/* /opt/android-sdk/cmdline-tools/latest/; \
-    rm -rf /tmp/gh.tar.gz /tmp/gh_* /tmp/actions-runner.tar.gz /tmp/go.tar.gz /tmp/go-previous.tar.gz /tmp/go-legacy.tar.gz /tmp/dotnet.tar.gz /tmp/powershell.tar.gz /tmp/gcloud.tar.gz /tmp/kubectl /tmp/kustomize.tar.gz /tmp/kustomize /tmp/bun.zip /tmp/zig.tar.xz /tmp/channel-rust-nightly.toml /tmp/cargo-nextest.tar.gz /tmp/terraform.zip /tmp/terraform-previous.zip /tmp/terraform-legacy.zip /tmp/node20.tar.xz /tmp/node24-14.tar.xz /tmp/node24-19.tar.xz /tmp/python311.tar.gz /tmp/python313.tar.gz /tmp/codex.tgz /tmp/claude-code.tgz /tmp/opencode.tar.gz /tmp/agy.tar.gz /tmp/antigravity /tmp/xcsh /tmp/tfplugindocs.zip /tmp/tfplugindocs /tmp/golangci-lint.tar.gz /tmp/golangci-lint-* /tmp/shellcheck.tar.xz /tmp/shellcheck-v* /tmp/zizmor.tar.gz /tmp/zizmor /tmp/uv.tar.gz /tmp/uv-x86_64-unknown-linux-gnu /tmp/biome /tmp/actionlint.tar.gz /tmp/actionlint /tmp/awscliv2.zip /tmp/aws /tmp/chrome.zip /tmp/chromedriver.zip /tmp/geckodriver.tar.gz /tmp/helm.tar.gz /tmp/linux-amd64 /tmp/android-tools.zip /tmp/android-tools; \
+    rm -rf /tmp/gh.tar.gz /tmp/gh_* /tmp/actions-runner.tar.gz /tmp/go.tar.gz /tmp/go-previous.tar.gz /tmp/go-legacy.tar.gz /tmp/dotnet.tar.gz /tmp/powershell.tar.gz /tmp/gcloud.tar.gz /tmp/kubectl /tmp/kustomize.tar.gz /tmp/kustomize /tmp/bun.zip /tmp/zig.tar.xz /tmp/channel-rust-nightly.toml /tmp/cargo-nextest.tar.gz /tmp/terraform.zip /tmp/terraform-previous.zip /tmp/terraform-legacy.zip /tmp/node20.tar.xz /tmp/node22.tar.xz /tmp/node24-14.tar.xz /tmp/node24-19.tar.xz /tmp/python311.tar.gz /tmp/python313.tar.gz /tmp/codex.tgz /tmp/claude-code.tgz /tmp/opencode.tar.gz /tmp/agy.tar.gz /tmp/antigravity /tmp/xcsh /tmp/tfplugindocs.zip /tmp/tfplugindocs /tmp/golangci-lint.tar.gz /tmp/golangci-lint-* /tmp/shellcheck.tar.xz /tmp/shellcheck-v* /tmp/zizmor.tar.gz /tmp/zizmor /tmp/uv.tar.gz /tmp/uv-x86_64-unknown-linux-gnu /tmp/biome /tmp/actionlint.tar.gz /tmp/actionlint /tmp/awscliv2.zip /tmp/aws /tmp/chrome.zip /tmp/chromedriver.zip /tmp/geckodriver.tar.gz /tmp/helm.tar.gz /tmp/linux-amd64 /tmp/android-tools.zip /tmp/android-tools; \
     chown -R runner:runner /home/runner /opt/actions-runner /opt/go /opt/go-* /opt/terraform /opt/dotnet /opt/powershell /opt/android-sdk /opt/chrome-linux64 /opt/chromedriver-linux64 /opt/google-cloud-sdk /opt/node-v* /opt/python-* /opt/codex /opt/claude-code /opt/opencode /opt/zig
 
 RUN --mount=type=bind,source=.python-version,target=/tmp/python-version \
@@ -273,14 +275,14 @@ RUN --mount=type=bind,source=.python-version,target=/tmp/python-version \
     --mount=type=bind,source=catalog/runner-python.lock,target=/tmp/runner-python.lock \
     bash /tmp/install-runner-python.sh /tmp/python-version /tmp/python-runtime.json /tmp/runner-python.lock
 
-COPY --from=node-cli /usr/local/bin/node /usr/local/bin/node
-COPY --from=node-cli /usr/local/lib/libnode.so.* /usr/local/lib/
-COPY --from=node-cli /usr/local/lib/node_modules /usr/local/lib/node_modules
-RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
-    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
-    && install -d -o runner -g runner "$AGENT_TOOLSDIRECTORY/node/20.19.6" "$AGENT_TOOLSDIRECTORY/node/22.23.2" "$AGENT_TOOLSDIRECTORY/node/24.14.1" "$AGENT_TOOLSDIRECTORY/node/24.19.0" "$AGENT_TOOLSDIRECTORY/go/1.25.12" "$AGENT_TOOLSDIRECTORY/go/1.25.13" "$AGENT_TOOLSDIRECTORY/go/1.27.4" "$AGENT_TOOLSDIRECTORY/Python/3.11.13" "$AGENT_TOOLSDIRECTORY/Python/3.12.3" "$AGENT_TOOLSDIRECTORY/Python/3.13.7" \
+RUN --mount=type=bind,source=.node-version,target=/tmp/node-version \
+    --mount=type=bind,source=catalog/node-runtime.json,target=/tmp/node-runtime.json \
+    --mount=type=bind,source=scripts/install-runner-node.sh,target=/tmp/install-runner-node.sh \
+    bash /tmp/install-runner-node.sh /tmp/node-version /tmp/node-runtime.json
+
+RUN install -d -o runner -g runner "$AGENT_TOOLSDIRECTORY/node/20.19.6" "$AGENT_TOOLSDIRECTORY/node/22.23.2" "$AGENT_TOOLSDIRECTORY/node/24.14.1" "$AGENT_TOOLSDIRECTORY/node/24.19.0" "$AGENT_TOOLSDIRECTORY/go/1.25.12" "$AGENT_TOOLSDIRECTORY/go/1.25.13" "$AGENT_TOOLSDIRECTORY/go/1.27.4" "$AGENT_TOOLSDIRECTORY/Python/3.11.13" "$AGENT_TOOLSDIRECTORY/Python/3.12.3" "$AGENT_TOOLSDIRECTORY/Python/3.13.7" \
     && ln -s /opt/node-v20.19.6-linux-x64 "$AGENT_TOOLSDIRECTORY/node/20.19.6/x64" \
-    && ln -s /usr/local "$AGENT_TOOLSDIRECTORY/node/22.23.2/x64" \
+    && ln -s /opt/node-v22.23.2-linux-x64 "$AGENT_TOOLSDIRECTORY/node/22.23.2/x64" \
     && ln -s /opt/node-v24.14.1-linux-x64 "$AGENT_TOOLSDIRECTORY/node/24.14.1/x64" \
     && ln -s /opt/node-v24.19.0-linux-x64 "$AGENT_TOOLSDIRECTORY/node/24.19.0/x64" \
     && ln -s /opt/go-1.25.12 "$AGENT_TOOLSDIRECTORY/go/1.25.12/x64" \

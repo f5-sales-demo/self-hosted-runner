@@ -8,7 +8,6 @@
   },
   "base_images": {
     "ubuntu": "docker.io/library/ubuntu@sha256:d78ab76437b1afc5f01e223d6bf0172763f404bb166441328845adbef44518cb",
-    "node": "docker.io/library/node@sha256:d649c27dae7ba0137b3cef5dd75baa422c08dc3d9e3fc0c23dfb172dc3cc6436",
     "docker_cli": "docker.io/library/docker@sha256:2e7e18e61525a6ea49792681dfcdcb0676a10c25ce66b876ff0ba47bd44dd102",
     "apt_snapshot": "20261126T000000Z",
     "sbom_scanner": "docker.io/docker/buildkit-syft-scanner@sha256:873a7458c3c8ac8e32c7b796c10e1600b07b963d2aa000a72a2d97aaaa2d6315",
@@ -89,7 +88,17 @@
       "package": "@anthropic-ai/claude-code-linux-x64"
     },
     "node": {
-      "strategy": "node"
+      "strategy": "node-release",
+      "actions_platforms": [
+        ["darwin", "x64"],
+        ["darwin", "arm64"],
+        ["linux", "x64"],
+        ["linux", "arm64"],
+        ["win32", "x64"],
+        ["win32", "arm64"]
+      ],
+      "homebrew_bottles": ["arm64_tahoe", "arm64_golden_gate"],
+      "image_variants": ["bookworm-slim", "alpine"]
     },
     "node-20": {
       "strategy": "node"
@@ -164,13 +173,15 @@
         "20.19.6",
         "22.23.2",
         "24.14.1",
-        "24.19.0"
+        "24.19.0",
+        "26.15.1"
       ],
       "cache_paths": {
         "20.19.6": "/opt/hostedtoolcache/node/20.19.6/x64.complete",
         "22.23.2": "/opt/hostedtoolcache/node/22.23.2/x64.complete",
         "24.14.1": "/opt/hostedtoolcache/node/24.14.1/x64.complete",
-        "24.19.0": "/opt/hostedtoolcache/node/24.19.0/x64.complete"
+        "24.19.0": "/opt/hostedtoolcache/node/24.19.0/x64.complete",
+        "26.15.1": "/opt/hostedtoolcache/node/26.15.1/x64.complete"
       }
     },
     "actions/setup-python": {
@@ -418,25 +429,26 @@
     },
     {
       "name": "node",
-      "version": "22.23.2",
-      "source": "docker.io/library/node@sha256:d649c27dae7ba0137b3cef5dd75baa422c08dc3d9e3fc0c23dfb172dc3cc6436",
+      "version": "26.15.1",
+      "source": "https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-x64.tar.xz",
       "profiles": [
         "standard",
         "container-build"
       ],
       "command": "node --version",
-      "expected": "v22.23.2"
+      "expected": "v26.15.1",
+      "sha256": "382e7f8a496c242fcfa2063d23d7904cb5b0629a6cb059e26548f047511e41ae"
     },
     {
       "name": "npm",
-      "version": "10",
-      "source": "node 22.23.2 image",
+      "version": "11.21.3",
+      "source": "Node.js 26.15.1 archive",
       "profiles": [
         "standard",
         "container-build"
       ],
       "command": "npm --version",
-      "expected": "10."
+      "expected": "11.21.3"
     },
     {
       "name": "pnpm",

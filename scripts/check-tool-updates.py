@@ -6,7 +6,9 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 from urllib.error import HTTPError, URLError
@@ -14,6 +16,7 @@ from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
 CATALOG_PATH = ROOT / "catalog/tool-catalog.json"
+NODE_FINAL = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 VERSION = re.compile(r"(?:^|[^0-9])(\d+(?:\.\d+){0,3})(?:$|[^0-9])")
 
 
@@ -79,11 +82,99 @@ def node(config: dict[str, Any], installed: str) -> str:
     candidates = [
         str(item["version"])
         for item in releases
-        if int(str(item["version"]).lstrip("v").split(".", 1)[0]) == major
+        if NODE_FINAL.fullmatch(str(item["version"]))
+        and int(str(item["version"])[1:].split(".", 1)[0]) == major
     ]
     if not candidates:
         raise ValueError(f"no Node {major} release")
     return max(candidates, key=version_key)
+
+
+def signed_node_archives(candidate: str) -> set[str]:
+    keyring_url = (
+        "https://raw.githubusercontent.com/nodejs/release-keys/main/"
+        "gpg-only-active-keys/pubring.kbx"
+    )
+    sums_url = f"https://nodejs.org/dist/v{candidate}/SHASUMS256.txt.asc"
+    with tempfile.TemporaryDirectory(prefix="node-check-") as directory:
+        keyring = Path(directory) / "node-release-keys.kbx"
+        with urlopen(keyring_url, timeout=30) as response:
+            keyring.write_bytes(response.read())
+        with urlopen(sums_url, timeout=30) as response:
+            signed = response.read()
+        result = subprocess.run(
+            ["gpgv", "--homedir", directory, "--keyring", str(keyring), "--output", "-", "-"],
+            input=signed,
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+        if result.returncode:
+            raise ValueError(f"Node.js {candidate} checksum signature could not be verified")
+    return set(re.findall(r"(?m)^[a-f0-9]{64}  (\S+)$", result.stdout.decode()))
+
+
+def node_release(config: dict[str, Any], installed: str) -> str:
+    releases = request_json("https://nodejs.org/dist/index.json")
+    versions = [
+        release["version"][1:] for release in releases if NODE_FINAL.fullmatch(release["version"])
+    ]
+    if not versions:
+        raise ValueError("Node.js did not return any published final releases")
+    candidate = max(versions, key=version_key)
+    if not newer(candidate, installed):
+        return candidate
+
+    missing = []
+    manifest = request_json(
+        "https://raw.githubusercontent.com/actions/node-versions/main/versions-manifest.json"
+    )
+    available = {
+        (asset["platform"], asset["arch"])
+        for entry in manifest
+        if entry["version"] == candidate and entry.get("stable") is True
+        for asset in entry["files"]
+        if asset["download_url"].startswith(
+            "https://github.com/actions/node-versions/releases/download/"
+        )
+    }
+    missing.extend(
+        "Actions " + "/".join(platform)
+        for platform in config["actions_platforms"]
+        if tuple(platform) not in available
+    )
+    brew = request_json("https://formulae.brew.sh/api/formula/node.json")
+    bottles = brew.get("bottle", {}).get("stable", {}).get("files", {})
+    missing.extend(
+        "Homebrew " + platform
+        for platform in config["homebrew_bottles"]
+        if brew.get("versions", {}).get("stable") != candidate
+        or not re.fullmatch(r"[0-9a-f]{64}", bottles.get(platform, {}).get("sha256", ""))
+    )
+    archives = signed_node_archives(candidate)
+    missing.extend(
+        "signed Linux " + arch
+        for arch in ("x64", "arm64")
+        if f"node-v{candidate}-linux-{arch}.tar.xz" not in archives
+    )
+    for variant in config["image_variants"]:
+        tag = f"{candidate}-{variant}"
+        try:
+            image = request_json(f"https://hub.docker.com/v2/repositories/library/node/tags/{tag}")
+        except HTTPError as error:
+            if error.code != 404:
+                raise
+            image = {}
+        architectures = {
+            entry["architecture"]
+            for entry in image.get("images", [])
+            if entry.get("os") == "linux" and entry.get("digest", "").startswith("sha256:")
+        }
+        if not {"amd64", "arm64"} <= architectures:
+            missing.append(f"container {tag} for amd64 and arm64")
+    if missing:
+        raise ValueError(f"Node.js {candidate} is waiting for " + ", ".join(missing))
+    return candidate
 
 
 def go_module(config: dict[str, Any]) -> str:
@@ -172,6 +263,8 @@ def latest(tool: dict[str, Any], config: dict[str, Any]) -> str:
         return antigravity_manifest(config)
     if strategy == "google-cloud-sdk":
         return google_cloud_sdk()
+    if strategy == "node-release":
+        return node_release(config, str(tool["version"]))
     if strategy == "node":
         return node(config, str(tool["version"]))
     if strategy == "go-module":
@@ -211,6 +304,7 @@ def check(
             ValueError,
             URLError,
             OSError,
+            subprocess.TimeoutExpired,
             json.JSONDecodeError,
         ) as error:
             errors.append({"name": name, "error": str(error)})
