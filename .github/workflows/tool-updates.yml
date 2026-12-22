@@ -19,10 +19,13 @@ jobs:
         id: updates
         continue-on-error: true
         run: |
-          set -o pipefail
-          python3 scripts/check-tool-updates.py --format text --fail-on-update | tee tool-update-report.txt
-          status="${PIPESTATUS[0]}"
-          python3 scripts/check-tool-updates.py --format json > tool-update-report.json
+          status=0
+          python3 scripts/check-tool-updates.py --format json --fail-on-update > tool-update-report.json || status=$?
+          jq -r '
+            (.updates[] | "UPDATE \(.name): \(.installed) -> \(.available) (\(.source))"),
+            (.errors[] | "ERROR \(.name): \(.error)"),
+            (.summary | "checked \(.monitored) monitored tools; \(.updates) updates; \(.unmonitored) unmonitored")
+          ' tool-update-report.json | tee tool-update-report.txt
           exit "$status"
       - name: Upload update report
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
