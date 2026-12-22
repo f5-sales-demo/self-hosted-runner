@@ -5,6 +5,10 @@ on:
   pull_request:
     paths:
       - Dockerfile.arm64-container-build
+      - .python-version
+      - catalog/python-runtime.json
+      - catalog/runner-python.lock
+      - scripts/install-runner-python.sh
       - arc/container-build-arm64-values.yaml
       - scripts/build-arm64-container-runner.sh
       - .github/workflows/verify-arm64-container-runner.yml

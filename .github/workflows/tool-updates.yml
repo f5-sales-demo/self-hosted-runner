@@ -15,14 +15,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Set up the pinned Python interpreter
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version-file: .python-version
       - name: Check catalogued upstream releases
         id: updates
         continue-on-error: true
         run: |
-          set -o pipefail
-          python3 scripts/check-tool-updates.py --format text --fail-on-update | tee tool-update-report.txt
-          status="${PIPESTATUS[0]}"
-          python3 scripts/check-tool-updates.py --format json > tool-update-report.json
+          status=0
+          python3 scripts/check-tool-updates.py --format json --fail-on-update > tool-update-report.json || status=$?
+          jq -r '
+            (.updates[] | "UPDATE \(.name): \(.installed) -> \(.available) (\(.source))"),
+            (.errors[] | "ERROR \(.name): \(.error)"),
+            (.summary | "checked \(.monitored) monitored tools; \(.updates) updates; \(.unmonitored) unmonitored")
+          ' tool-update-report.json | tee tool-update-report.txt
           exit "$status"
       - name: Upload update report
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

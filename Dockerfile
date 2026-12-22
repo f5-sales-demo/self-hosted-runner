@@ -267,6 +267,12 @@ curl --fail --location --proto =https --proto-redir =https --tlsv1.2 --connect-t
     rm -rf /tmp/gh.tar.gz /tmp/gh_* /tmp/actions-runner.tar.gz /tmp/go.tar.gz /tmp/go-previous.tar.gz /tmp/go-legacy.tar.gz /tmp/dotnet.tar.gz /tmp/powershell.tar.gz /tmp/gcloud.tar.gz /tmp/kubectl /tmp/kustomize.tar.gz /tmp/kustomize /tmp/bun.zip /tmp/zig.tar.xz /tmp/channel-rust-nightly.toml /tmp/cargo-nextest.tar.gz /tmp/terraform.zip /tmp/terraform-previous.zip /tmp/terraform-legacy.zip /tmp/node20.tar.xz /tmp/node24-14.tar.xz /tmp/node24-19.tar.xz /tmp/python311.tar.gz /tmp/python313.tar.gz /tmp/codex.tgz /tmp/claude-code.tgz /tmp/opencode.tar.gz /tmp/agy.tar.gz /tmp/antigravity /tmp/xcsh /tmp/tfplugindocs.zip /tmp/tfplugindocs /tmp/golangci-lint.tar.gz /tmp/golangci-lint-* /tmp/shellcheck.tar.xz /tmp/shellcheck-v* /tmp/zizmor.tar.gz /tmp/zizmor /tmp/uv.tar.gz /tmp/uv-x86_64-unknown-linux-gnu /tmp/biome /tmp/actionlint.tar.gz /tmp/actionlint /tmp/awscliv2.zip /tmp/aws /tmp/chrome.zip /tmp/chromedriver.zip /tmp/geckodriver.tar.gz /tmp/helm.tar.gz /tmp/linux-amd64 /tmp/android-tools.zip /tmp/android-tools; \
     chown -R runner:runner /home/runner /opt/actions-runner /opt/go /opt/go-* /opt/terraform /opt/dotnet /opt/powershell /opt/android-sdk /opt/chrome-linux64 /opt/chromedriver-linux64 /opt/google-cloud-sdk /opt/node-v* /opt/python-* /opt/codex /opt/claude-code /opt/opencode /opt/zig
 
+RUN --mount=type=bind,source=.python-version,target=/tmp/python-version \
+    --mount=type=bind,source=catalog/python-runtime.json,target=/tmp/python-runtime.json \
+    --mount=type=bind,source=scripts/install-runner-python.sh,target=/tmp/install-runner-python.sh \
+    --mount=type=bind,source=catalog/runner-python.lock,target=/tmp/runner-python.lock \
+    bash /tmp/install-runner-python.sh /tmp/python-version /tmp/python-runtime.json /tmp/runner-python.lock
+
 COPY --from=node-cli /usr/local/bin/node /usr/local/bin/node
 COPY --from=node-cli /usr/local/lib/libnode.so.* /usr/local/lib/
 COPY --from=node-cli /usr/local/lib/node_modules /usr/local/lib/node_modules
