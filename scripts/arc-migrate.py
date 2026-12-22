@@ -86,6 +86,7 @@ POD_FIELDS = {
     "affinity",
     "priorityClassName",
     "securityContext",
+    "serviceAccount",
     "serviceAccountName",
     "automountServiceAccountToken",
     "restartPolicy",
@@ -629,6 +630,12 @@ def pod_projection(template, *, tagged=False):
         isinstance(spec, dict) and spec.keys() <= POD_FIELDS,
         "unsupported pod spec fields",
     )
+    if "serviceAccount" in spec:
+        require(
+            matches(NAME, spec.get("serviceAccountName"))
+            and spec["serviceAccount"] == spec["serviceAccountName"],
+            "Kubernetes service account alias differs from the canonical name",
+        )
     images = {}
     for field in ("containers", "initContainers"):
         for container in spec.get(field, []):

@@ -237,6 +237,21 @@ class ArcMigrationTest(unittest.TestCase):
         self.assertNotIn("secret", str(read.call_args_list).lower())
         self.assertNotIn("helm", str(read.call_args_list).lower())
 
+    def test_deprecated_pod_service_account_matches_canonical_name(self):
+        template = self.runner()["spec"]["template"]
+        spec = template["spec"]
+        spec["serviceAccountName"] = "example-runner"
+        spec["serviceAccount"] = "example-runner"
+        report = migration.pod_projection(template)
+        self.assertEqual(report["template_sha256"], migration.digest(template))
+
+        spec["serviceAccount"] = "different-runner"
+        with self.assertRaisesRegex(migration.Blocked, "alias differs"):
+            migration.pod_projection(template)
+        del spec["serviceAccountName"]
+        with self.assertRaisesRegex(migration.Blocked, "alias differs"):
+            migration.pod_projection(template)
+
     def test_inline_auth_and_unknown_runner_fields_refused(self):
         for field, value in (
             ("githubConfigSecret", {"github_token": "synthetic-token"}),
