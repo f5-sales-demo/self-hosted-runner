@@ -15,6 +15,23 @@
     "docker_dind": "docker.io/library/docker@sha256:d367ae4192b30dd0559d1d21cfe7a9465c5b03344960eb51cdfcb5479e765d79"
   },
   "update_sources": {
+    "python": {
+      "strategy": "python-release",
+      "actions_platforms": [
+        ["linux", "22.04", "arm64"],
+        ["linux", "22.04", "x64"],
+        ["linux", "24.04", "arm64"],
+        ["linux", "24.04", "x64"],
+        ["linux", "26.04", "arm64"],
+        ["linux", "26.04", "x64"],
+        ["darwin", null, "arm64"],
+        ["darwin", null, "x64"],
+        ["win32", null, "arm64"],
+        ["win32", null, "x64"]
+      ],
+      "homebrew_bottles": ["arm64_tahoe", "arm64_golden_gate"],
+      "uv_platforms": ["x86_64", "aarch64"]
+    },
     "actions-runner": {
       "strategy": "github-release",
       "repository": "actions/runner"
@@ -162,12 +179,14 @@
       "versions": [
         "3.11.13",
         "3.12.3",
-        "3.13.7"
+        "3.13.7",
+        "3.15.3"
       ],
       "cache_paths": {
         "3.11.13": "/opt/hostedtoolcache/Python/3.11.13/x64.complete",
         "3.12.3": "/opt/hostedtoolcache/Python/3.12.3/x64.complete",
-        "3.13.7": "/opt/hostedtoolcache/Python/3.13.7/x64.complete"
+        "3.13.7": "/opt/hostedtoolcache/Python/3.13.7/x64.complete",
+        "3.15.3": "/opt/hostedtoolcache/Python/3.15.3/x64.complete"
       }
     },
     "actions/setup-go": {
@@ -470,14 +489,15 @@
     },
     {
       "name": "python",
-      "version": "3.12.3",
-      "source": "ubuntu snapshot 20260810T000000Z",
+      "version": "3.15.3",
+      "source": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.15.3%2B20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz",
+      "sha256": "8b24d2ebd7326059c68fabc9101526523421fc54b3a56e89e77b113111677da5",
       "profiles": [
         "standard",
         "container-build"
       ],
       "command": "python3 --version",
-      "expected": "Python 3.12.3"
+      "expected": "Python 3.15.3"
     },
     {
       "name": "pipx",

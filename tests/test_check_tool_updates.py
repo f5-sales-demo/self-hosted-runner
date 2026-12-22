@@ -1,5 +1,6 @@
 import importlib.util
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 
@@ -43,3 +44,37 @@ class CheckToolUpdatesTest(unittest.TestCase):
             )
         finally:
             updates.request_json = original
+
+
+    def test_python_candidate_requires_all_distribution_channels(self):
+        config = {
+            "actions_platforms": [["linux", "24.04", "x64"]],
+            "homebrew_bottles": ["arm64_tahoe", "arm64_golden_gate"],
+            "uv_platforms": ["x86_64"],
+        }
+        release = [
+            {"name": "Python 3.15.9", "is_published": True, "pre_release": False},
+            {"name": "Python 3.15.10", "is_published": True, "pre_release": False},
+            {"name": "Python 3.16.0rc1", "is_published": True, "pre_release": True},
+            {"name": "Python 3.17.0", "is_published": False, "pre_release": False},
+        ]
+        asset = {
+            "platform": "linux", "platform_version": "24.04", "arch": "x64",
+            "download_url": "https://github.com/actions/python-versions/releases/download/test",
+        }
+        manifest = [{"version": "3.15.10", "stable": True, "files": [asset]}]
+        digest = "a" * 64
+        bottles = {name: {"sha256": digest} for name in config["homebrew_bottles"]}
+        brew = {"versions": {"stable": "3.15.10"}, "bottle": {"stable": {"files": bottles}}}
+        uv = {
+            "cpython-3.15.10-linux-x86_64-gnu": {
+                "url": "https://github.com/astral-sh/python-build-standalone/releases/download/test",
+                "sha256": digest,
+            }
+        }
+        inputs = [release, manifest, brew, {"tag_name": "0.14.0"}, uv]
+        with patch.object(updates, "request_json", side_effect=inputs):
+            self.assertEqual("3.15.10", updates.python_release(config, "3.15.3"))
+        with patch.object(updates, "request_json", side_effect=[*inputs[:-1], {}]):
+            with self.assertRaisesRegex(ValueError, "uv Linux x86_64"):
+                updates.python_release(config, "3.15.3")

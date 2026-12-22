@@ -20,10 +20,14 @@ docker run --rm --read-only --network none --user 1001 \
     test -x /home/runner/run.sh
     test -x /home/runner/bin/Runner.Listener
     git lfs version
-    python3 --version
+    test "$(python --version)" = "Python $1"
+    test "$(python3 --version)" = "Python $1"
+    test -f "/opt/hostedtoolcache/Python/$1/arm64.complete"
+    python3 -m venv /tmp/python-smoke
+    test "$(/tmp/python-smoke/bin/python --version)" = "Python $1"
     jq --version
     rustup --version
     docker --version
     docker buildx version
     docker compose version
-  '
+  ' python-smoke "$(cat .python-version)"

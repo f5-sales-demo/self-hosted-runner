@@ -9,7 +9,7 @@ import re
 import sys
 from pathlib import Path
 from typing import Any
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -93,8 +93,77 @@ def go_module(config: dict[str, Any]) -> str:
     return str(document["Version"])
 
 
+def python_release(config: dict[str, Any], installed: str) -> str:
+    releases = request_json("https://www.python.org/api/v2/downloads/release/")
+    candidates = [
+        release["name"].removeprefix("Python ")
+        for release in releases
+        if release.get("is_published") is True
+        and release.get("pre_release") is False
+        and re.fullmatch(r"Python 3\.[0-9]+\.[0-9]+", release.get("name", ""))
+    ]
+    if not candidates:
+        raise ValueError("Python.org did not return any published final Python 3 releases")
+    candidate = max(candidates, key=version_key)
+    if not newer(candidate, installed):
+        return candidate
+
+    manifest = request_json(
+        "https://raw.githubusercontent.com/actions/python-versions/main/versions-manifest.json"
+    )
+    available = {
+        (asset["platform"], asset.get("platform_version"), asset["arch"])
+        for entry in manifest
+        if entry["version"] == candidate and entry.get("stable") is True
+        for asset in entry["files"]
+        if asset.get("download_url", "").startswith(
+            "https://github.com/actions/python-versions/releases/download/"
+        )
+    }
+    missing = [
+        "Actions " + "/".join(part for part in platform if part)
+        for platform in config["actions_platforms"]
+        if tuple(platform) not in available
+    ]
+
+    major_minor = ".".join(candidate.split(".")[:2])
+    try:
+        brew = request_json(f"https://formulae.brew.sh/api/formula/python@{major_minor}.json")
+    except HTTPError as error:
+        if error.code != 404:
+            raise
+        brew = {}
+    bottles = brew.get("bottle", {}).get("stable", {}).get("files", {})
+    missing.extend(
+        "Homebrew " + platform
+        for platform in config["homebrew_bottles"]
+        if brew.get("versions", {}).get("stable") != candidate
+        or not re.fullmatch(r"[0-9a-f]{64}", bottles.get(platform, {}).get("sha256", ""))
+    )
+
+    uv_release = request_json("https://api.github.com/repos/astral-sh/uv/releases/latest")
+    uv_tag = uv_release["tag_name"]
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", uv_tag):
+        raise ValueError("uv returned an invalid stable release tag")
+    downloads = request_json(
+        f"https://raw.githubusercontent.com/astral-sh/uv/{uv_tag}/"
+        "crates/uv-python-managed/download-metadata.json"
+    )
+    for platform in config["uv_platforms"]:
+        build = downloads.get(f"cpython-{candidate}-linux-{platform}-gnu", {})
+        if not re.fullmatch(r"[0-9a-f]{64}", build.get("sha256", "")) or not build.get(
+            "url", ""
+        ).startswith("https://github.com/astral-sh/python-build-standalone/releases/download/"):
+            missing.append("uv Linux " + platform)
+    if missing:
+        raise ValueError(f"CPython {candidate} is waiting for " + ", ".join(missing))
+    return candidate
+
+
 def latest(tool: dict[str, Any], config: dict[str, Any]) -> str:
     strategy = config["strategy"]
+    if strategy == "python-release":
+        return python_release(config, str(tool["version"]))
     if strategy == "github-release":
         return github_release(config)
     if strategy == "npm":
