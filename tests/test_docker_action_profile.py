@@ -89,6 +89,9 @@ elif args[:1] == ["events"]:
         time.sleep(max(0, float(args[args.index("--until") + 1]) - time.time()))
 elif args[:2] == ["container", "inspect"]:
     running = not exited_path.exists()
+    if mode == "auto_removed" and not running:
+        print("Error response from daemon: No such container: " + container_id, file=sys.stderr)
+        raise SystemExit(1)
     print(json.dumps({{"Id": container_id, "Created": "2026-11-27T00:00:00Z", "Image": image_id, "State": {{"OOMKilled": False, "Running": running, "Status": "running" if running else "exited", "ExitCode": 23, "FinishedAt": "" if running else "2026-11-27T00:00:01Z"}}}}))
 elif args[:1] == ["stats"]:
     count = int(samples_path.read_text()) if samples_path.exists() else 0
@@ -328,6 +331,19 @@ else:
                 )
             )
             self.assertEqual(set(schema["required"]), set(profile))
+
+    def test_auto_removed_action_uses_its_verified_container_exit_event(self) -> None:
+        with preserved_directory() as directory:
+            root = Path(directory)
+            output = root / "removed.json"
+            result = subprocess.run(
+                self.command(self.fake_docker(root, "auto_removed"), output), check=False
+            )
+            self.assertEqual(0, result.returncode)
+            profile = json.loads(output.read_text(encoding="utf-8"))
+            self.assertEqual("completed", profile["observer"]["result"])
+            self.assertEqual(23, profile["exit"]["code"])
+            self.assertGreaterEqual(profile["sample_count"], 2)
 
     def test_cpu_integration_excludes_wait_for_container_creation(self) -> None:
         with preserved_directory() as directory:
