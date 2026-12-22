@@ -809,6 +809,7 @@ def main(argv: list[str] | None = None) -> int:
     selected_created: str | None = None
     state_exit: int | None = None
     die_observed = False
+    container_removed = False
     last_sample = time.monotonic()
     image_available_at: float | None = None
     selected_at: float | None = None
@@ -911,8 +912,11 @@ def main(argv: list[str] | None = None) -> int:
                 elif selected_id == container_id and action == "die":
                     die_observed = True
                     value = attributes.get("exitCode")
-                    if isinstance(value, str) and value.isdigit():
-                        exit_code = int(value)
+                    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,3}", value):
+                        event_exit = int(value)
+                        if event_exit > 255:
+                            raise ObservationIncomplete("container_exit_event_incomplete")
+                        exit_code = event_exit
                         if state_exit is not None and exit_code != state_exit:
                             raise ObservationIncomplete(
                                 "container_exit_evidence_conflicts"
@@ -968,37 +972,54 @@ def main(argv: list[str] | None = None) -> int:
                     block_write = max(block_write, block_out)
                     pids_peak = max(pids_peak or 0, pids)
                     last_sample = now
-            if selected_id and not (die_observed and state_exit is not None):
-                details = run_json(
-                    args.docker,
-                    ["container", "inspect", "--format", "{{json .}}", selected_id],
-                    observation,
-                )
-                if (
-                    details.get("Id") != selected_id
-                    or details.get("Image") != image["id"]
-                    or details.get("Created") != selected_created
-                ):
-                    raise ObservationIncomplete("selected_container_identity_changed")
-                state = details.get("State", {})
-                if state.get("Running") is False and state.get("Status") == "exited":
-                    value = state.get("ExitCode")
+            if selected_id and not container_removed and not (
+                die_observed and state_exit is not None
+            ):
+                try:
+                    details = run_json(
+                        args.docker,
+                        ["container", "inspect", "--format", "{{json .}}", selected_id],
+                        observation,
+                        allow_failure=True,
+                    )
+                except subprocess.CalledProcessError as error:
+                    stderr = error.stderr or b""
+                    if not re.search(rb"\bNo such (?:container|object)\b", stderr, re.I):
+                        raise
+                    # Docker --rm can remove the verified container before its
+                    # exit state is polled. Await the matching daemon die event.
+                    container_removed = True
+                else:
                     if (
-                        not isinstance(value, int)
-                        or isinstance(value, bool)
-                        or not 0 <= value <= 255
-                        or not state.get("FinishedAt")
+                        details.get("Id") != selected_id
+                        or details.get("Image") != image["id"]
+                        or details.get("Created") != selected_created
                     ):
-                        raise ObservationIncomplete("container_exit_state_incomplete")
-                    if exit_code is not None and exit_code != value:
-                        raise ObservationIncomplete("container_exit_evidence_conflicts")
-                    state_exit = exit_code = value
-                    oom = oom or state.get("OOMKilled") is True
-                    if wait_observed_at is None:
-                        wait_observed_at = time.monotonic()
+                        raise ObservationIncomplete("selected_container_identity_changed")
+                    state = details.get("State", {})
+                    if state.get("Running") is False and state.get("Status") == "exited":
+                        value = state.get("ExitCode")
+                        if (
+                            not isinstance(value, int)
+                            or isinstance(value, bool)
+                            or not 0 <= value <= 255
+                            or not state.get("FinishedAt")
+                        ):
+                            raise ObservationIncomplete("container_exit_state_incomplete")
+                        if exit_code is not None and exit_code != value:
+                            raise ObservationIncomplete("container_exit_evidence_conflicts")
+                        state_exit = exit_code = value
+                        oom = oom or state.get("OOMKilled") is True
+                        if wait_observed_at is None:
+                            wait_observed_at = time.monotonic()
             if stop_requested or observation.cancel_requested():
                 observer_result = "cancelled"
                 observer_detail = "observer_cancel_requested"
+                break
+            if container_removed and die_observed and exit_code is not None:
+                observer_result = "completed"
+                observer_detail = "container_exit_observed"
+                return_code = 0
                 break
             if state_exit is not None and wait_observed_at is not None:
                 drained = die_observed or time.monotonic() - wait_observed_at >= 1.0
