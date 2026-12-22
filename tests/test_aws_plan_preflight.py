@@ -126,6 +126,75 @@ class AwsPlanPreflightTests(unittest.TestCase):
         )
         MODULE.validate_plan(value, candidate_only=True)
 
+    def test_arm64_ami_allowed_only_for_the_dedicated_node_group(self) -> None:
+        value = plan(
+            resource_type="aws_eks_node_group",
+            values={"ami_type": "AL2023_ARM_64_STANDARD"},
+        )
+        with self.assertRaisesRegex(MODULE.PlanError, "pinned AL2023"):
+            MODULE.validate_plan(value)
+
+        value["resource_changes"][0]["address"] = MODULE.ARM64_NODE_GROUP_ADDRESS
+        resource = value["planned_values"]["root_module"]["resources"][0]
+        resource["address"] = MODULE.ARM64_NODE_GROUP_ADDRESS
+        MODULE.validate_plan(value, arm64_container_build_only=True)
+
+        resource["values"]["ami_type"] = "AL2023_x86_64_STANDARD"
+        with self.assertRaisesRegex(MODULE.PlanError, "pinned AL2023"):
+            MODULE.validate_plan(value, arm64_container_build_only=True)
+
+    def test_arm64_scope_accepts_only_the_dedicated_maximum_update(self) -> None:
+        value = plan(resource_type="aws_eks_node_group", actions=["update"])
+        resource_change = value["resource_changes"][0]
+        resource_change["address"] = MODULE.ARM64_NODE_GROUP_ADDRESS
+        before = {
+            "scaling_config": [{"min_size": 0, "desired_size": 1, "max_size": 1}],
+            "ami_type": "AL2023_ARM_64_STANDARD",
+        }
+        after = {**before, "scaling_config": [{**before["scaling_config"][0], "max_size": 4}]}
+        resource_change["change"].update(before=before, after=after)
+        MODULE.validate_plan(value, arm64_container_build_only=True)
+
+        for updated in (
+            {**after, "ami_type": "AL2023_x86_64_STANDARD"},
+            {**after, "scaling_config": [{**after["scaling_config"][0], "desired_size": 4}]},
+            {**after, "scaling_config": [{**after["scaling_config"][0], "min_size": 1}]},
+            {**after, "scaling_config": [{**after["scaling_config"][0], "max_size": None}]},
+        ):
+            with self.subTest(updated=updated):
+                resource_change["change"]["after"] = updated
+                with self.assertRaisesRegex(MODULE.PlanError, "outside the ARM64"):
+                    MODULE.validate_plan(value, arm64_container_build_only=True)
+
+        resource_change["change"].update(
+            after=after,
+            after_unknown={"scaling_config": [{"max_size": True}]},
+        )
+        with self.assertRaisesRegex(MODULE.PlanError, "outside the ARM64"):
+            MODULE.validate_plan(value, arm64_container_build_only=True)
+
+    def test_shared_capacity_scope_accepts_only_shared_pool_maximum_updates(self) -> None:
+        value = plan(resource_type="aws_eks_node_group", actions=["update"])
+        resource_change = value["resource_changes"][0]
+        change = resource_change["change"]
+        before = {"scaling_config": [{"min_size": 1, "desired_size": 16, "max_size": 16}]}
+        change.update(before=before, after={"scaling_config": [{"min_size": 1, "desired_size": 16, "max_size": 20}]})
+        for pool in ("compute", "container_build"):
+            resource_change["address"] = f'aws_eks_node_group.runner["{pool}"]'
+            MODULE.validate_plan(value, shared_capacity_only=True)
+
+        resource_change["address"] = MODULE.ARM64_NODE_GROUP_ADDRESS
+        with self.assertRaisesRegex(MODULE.PlanError, "outside the shared AWS"):
+            MODULE.validate_plan(value, shared_capacity_only=True)
+        resource_change["address"] = 'aws_eks_node_group.runner["compute"]'
+        change["after"]["scaling_config"][0]["desired_size"] = 20
+        with self.assertRaisesRegex(MODULE.PlanError, "outside the shared AWS"):
+            MODULE.validate_plan(value, shared_capacity_only=True)
+
+    def test_arm64_scope_rejects_unrelated_changes(self) -> None:
+        with self.assertRaisesRegex(MODULE.PlanError, "outside the ARM64"):
+            MODULE.validate_plan(plan(), arm64_container_build_only=True)
+
 
 if __name__ == "__main__":
     unittest.main()

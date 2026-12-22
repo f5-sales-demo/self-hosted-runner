@@ -188,6 +188,44 @@ class ArcConfigTests(unittest.TestCase):
                 (minimum, maximum), (compute["min_runners"], compute["max_runners"])
             )
 
+    def test_aws_caps_change_only_the_existing_xcsh_linux_releases(self) -> None:
+        for path in CONFIG_DIR.glob("*.yaml"):
+            with self.subTest(repository=path.name):
+                expected = MODULE.load_config(path, ROOT)
+                if path.name == "xcsh.yaml":
+                    bounds = {"socketless": (10, 16), "compute": (4, 22), "container-build": (3, 9)}
+                    for spec in expected["scale_sets"]:
+                        if spec["profile"] in bounds:
+                            base, aws = bounds[spec["profile"]]
+                            self.assertEqual(base, spec["max_runners"])
+                            self.assertEqual(0, spec["min_runners"])
+                            spec["max_runners"] = aws
+                self.assertEqual(expected, MODULE.load_config(path, ROOT, aws=True))
+
+    def test_aws_cap_rejects_missing_foreign_and_malformed_overrides(self) -> None:
+        original = json.loads((CONFIG_DIR / "xcsh.yaml").read_text())
+        with tempfile.TemporaryDirectory() as tmp:
+            config_path = Path(tmp) / "xcsh.yaml"
+            for invalid in (None, True, 4, 8, 10, "12", 13):
+                with self.subTest(override=invalid):
+                    config = copy.deepcopy(original)
+                    compute = next(
+                        spec
+                        for spec in config["scale_sets"]
+                        if spec["profile"] == "compute"
+                    )
+                    if invalid is None:
+                        del compute["aws_max_runners"]
+                    else:
+                        compute["aws_max_runners"] = invalid
+                    config_path.write_text(json.dumps(config))
+                    with self.assertRaises(MODULE.ConfigError):
+                        MODULE.load_config(config_path, ROOT, aws=True)
+            original["scale_sets"][-1]["aws_max_runners"] = 16
+            config_path.write_text(json.dumps(original))
+            with self.assertRaises(MODULE.ConfigError):
+                MODULE.load_config(config_path, ROOT, aws=True)
+
     def test_production_compute_caps_aggregate_to_twelve(self) -> None:
         expected = {
             "xcsh": 4,

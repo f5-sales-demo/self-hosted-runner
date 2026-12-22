@@ -3,10 +3,15 @@ set -euo pipefail
 
 config=${1:-}
 mode=${2:-all}
+aws_xcsh_profile=
 case "$mode" in
+xcsh-compute-aws | xcsh-container-build-aws | xcsh-socketless-aws)
+  aws_xcsh_profile=${mode#xcsh-}
+  aws_xcsh_profile=${aws_xcsh_profile%-aws}
+  ;;
 controller | cache | runners | toolchain-canary | all) ;;
 *)
-  echo "usage: scripts/arc-deploy.sh <repository-config> [controller|cache|runners|toolchain-canary|all]" >&2
+  echo "usage: scripts/arc-deploy.sh <repository-config> [controller|cache|runners|toolchain-canary|all|xcsh-compute-aws|xcsh-container-build-aws|xcsh-socketless-aws]" >&2
   exit 2
   ;;
 esac
@@ -35,9 +40,16 @@ candidate_enabled=${TF_VAR_enable_compute_32_vcpu_candidate:-false}
 config_args=(--enabled-only)
 [[ "$candidate_enabled" != true ]] || config_args+=(--enable-compute-32-vcpu-candidate)
 [[ "$mode" != toolchain-canary ]] || config_args+=(--enable-toolchain-canary)
+[[ -z "$aws_xcsh_profile" ]] || config_args+=(--aws)
 config_json=$(python3 scripts/arc-config.py "${config_args[@]}" "$config")
 if [[ "$mode" == toolchain-canary ]]; then
   config_json=$(jq -ce '.scale_sets |= map(select(.profile == "compute-toolchain-canary")) | select(.scale_sets | length == 1)' <<<"$config_json")
+elif [[ -n "$aws_xcsh_profile" ]]; then
+  config_json=$(jq -ce --arg profile "$aws_xcsh_profile" '
+    select(.repository == "https://github.com/f5-sales-demo/xcsh") |
+    .scale_sets |= map(select(.profile == $profile)) |
+    select(.scale_sets | length == 1)
+  ' <<<"$config_json")
 fi
 github_config_url=$(jq -er .repository <<<"$config_json")
 chart_version=0.15.1
@@ -63,10 +75,12 @@ if [[ "$mode" != cache ]]; then
     controller_args+=(--require-installed)
   fi
   check_release_version arc arc-systems gha-runner-scale-set-controller "${controller_args[@]}"
-  if [[ "$mode" == runners || "$mode" == toolchain-canary || "$mode" == all ]]; then
+  if [[ "$mode" == runners || "$mode" == toolchain-canary || -n "$aws_xcsh_profile" || "$mode" == all ]]; then
+    runner_args=()
+    [[ -z "$aws_xcsh_profile" ]] || runner_args+=(--require-installed)
     while IFS= read -r spec; do
       check_release_version "$(jq -er .release <<<"$spec")" \
-        "$(jq -er .namespace <<<"$spec")" gha-runner-scale-set
+        "$(jq -er .namespace <<<"$spec")" gha-runner-scale-set "${runner_args[@]}"
     done < <(jq -c '.scale_sets[]' <<<"$config_json")
   fi
 fi
@@ -84,6 +98,58 @@ pull_chart() {
   actual=$(sed -n 's/^Digest: //p' <<<"$output")
   [[ "$actual" == "$expected" ]]
 }
+
+if [[ -n "$aws_xcsh_profile" ]]; then
+  : "${AWS_ACCOUNT_ID:?AWS_ACCOUNT_ID must be the approved EKS account}"
+  : "${EKS_CLUSTER_NAME:?EKS_CLUSTER_NAME must be the approved runner cluster}"
+  region=${AWS_REGION:-us-east-1}
+  [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ && "$region" == us-east-1 ]]
+  cluster=$(aws --region "$region" eks describe-cluster --name "$EKS_CLUSTER_NAME" --output json)
+  endpoint=$(kubectl config view --minify -o json | jq -er '.clusters[0].cluster.server')
+  jq -e --arg endpoint "$endpoint" --arg account "$AWS_ACCOUNT_ID" \
+    --arg cluster "$EKS_CLUSTER_NAME" '
+      .cluster.status == "ACTIVE" and .cluster.endpoint == $endpoint and
+      .cluster.arn == ("arn:aws:eks:us-east-1:" + $account + ":cluster/" + $cluster)
+    ' <<<"$cluster" >/dev/null
+  caller=$(aws --region "$region" sts get-caller-identity --query Account --output text)
+  [[ "$caller" == "$AWS_ACCOUNT_ID" ]]
+  if [[ "$aws_xcsh_profile" == socketless ]]; then
+    max_nodes=$(jq -er '.pools.socketless.maximum' terraform/runner-pools.json)
+  else
+    max_nodes=$(jq -er --arg key "aws_${aws_xcsh_profile//-/_}_maximum" '.capacity[$key]' terraform/runner-pools.json)
+  fi
+  quota_floor=$(jq -er '.capacity.aws_candidate_quota_floor' terraform/runner-pools.json)
+  aws --region "$region" eks describe-nodegroup --cluster-name "$EKS_CLUSTER_NAME" \
+    --nodegroup-name "$aws_xcsh_profile" --output json |
+    jq -e --argjson max "$max_nodes" '
+      .nodegroup.status == "ACTIVE" and .nodegroup.scalingConfig.maxSize == $max
+    ' >/dev/null
+  aws --region "$region" service-quotas get-service-quota --service-code ec2 \
+    --quota-code L-1216C47A --output json |
+    jq -e --argjson floor "$quota_floor" '.Quota.Value >= $floor' >/dev/null
+  spec=$(jq -ce '.scale_sets[0]' <<<"$config_json")
+  namespace=$(jq -er .namespace <<<"$spec")
+  release=$(jq -er .release <<<"$spec")
+  max_runners=$(jq -er .max_runners <<<"$spec")
+  helm list --namespace "$namespace" --filter "^${release}$" --output json |
+    jq -e --arg chart "gha-runner-scale-set-$chart_version" '.[0].chart == $chart' >/dev/null
+  current=$(kubectl get autoscalingrunnerset "$release" --namespace "$namespace" -o json)
+  jq -e --arg url "$github_config_url" '
+    .spec.githubConfigUrl == $url and (.spec.minRunners // 0) == 0
+  ' <<<"$current" >/dev/null
+  expected_spec=$(jq -cS --argjson max "$max_runners" '.spec | .maxRunners = $max' <<<"$current")
+  pull_chart gha-runner-scale-set "$scale_set_chart_digest"
+  # The chart compares both bounds and Helm reuses stored numbers with a different type.
+  helm upgrade "$release" "$tmpdir/gha-runner-scale-set-$chart_version.tgz" \
+    --namespace "$namespace" --reuse-values --set minRunners=0 --set maxRunners="$max_runners" \
+    --wait --timeout 10m
+  live_spec=$(kubectl get autoscalingrunnerset "$release" --namespace "$namespace" -o json | jq -ceS '.spec')
+  [[ "$live_spec" == "$expected_spec" ]] || {
+    echo "$release readback differs from the expected capacity-only change" >&2
+    exit 1
+  }
+  exit 0
+fi
 
 if [[ "$mode" == controller || "$mode" == all ]]; then
   pull_chart gha-runner-scale-set-controller "$controller_chart_digest"

@@ -1,24 +1,45 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-[[ $# -le 1 ]] || { echo "usage: $0 [terraform-plan]" >&2; exit 2; }
+shared_capacity=false
+if [[ "${1:-}" == --shared-capacity-only && $# == 2 ]]; then
+  shared_capacity=true
+  shift
+fi
+[[ $# -le 1 && "${1:-}" != --* ]] || {
+  echo "usage: $0 [--shared-capacity-only] [terraform-plan]" >&2
+  exit 2
+}
 : "${AWS_ACCOUNT_ID:?AWS_ACCOUNT_ID must be the expected account ID}"
 [[ "$AWS_ACCOUNT_ID" =~ ^[0-9]{12}$ ]] || { echo "AWS_ACCOUNT_ID must contain twelve digits" >&2; exit 2; }
 region=${AWS_REGION:-us-east-1}
 [[ "$region" == us-east-1 ]] || { echo "AWS_REGION must be us-east-1" >&2; exit 2; }
 candidate_enabled=${TF_VAR_enable_compute_32_vcpu_candidate:-false}
+arm64_enabled=${TF_VAR_enable_xcsh_arm64_container_build:-false}
 [[ "$candidate_enabled" =~ ^(true|false)$ ]] || {
   echo "TF_VAR_enable_compute_32_vcpu_candidate must be true or false" >&2
   exit 2
 }
-required_vcpu_quota=675
+[[ "$arm64_enabled" =~ ^(true|false)$ ]] || {
+  echo "TF_VAR_enable_xcsh_arm64_container_build must be true or false" >&2
+  exit 2
+}
+for command in aws jq python3 terraform; do command -v "$command" >/dev/null; done
+repo_root=$(git rev-parse --show-toplevel)
+quota_key=aws_initial_quota_floor
 instance_types=(m6a.xlarge m6a.2xlarge m6a.4xlarge)
 if [[ "$candidate_enabled" == true ]]; then
-  required_vcpu_quota=715
+  quota_key=aws_candidate_quota_floor
   instance_types+=(c6a.8xlarge)
 fi
-
-for command in aws jq python3 terraform; do command -v "$command" >/dev/null; done
+capacity="$repo_root/terraform/runner-pools.json"
+required_vcpu_quota=$(jq -er --arg key "$quota_key" '.capacity[$key]' "$capacity")
+if [[ "$arm64_enabled" == true ]]; then
+  instance_types+=(m7g.4xlarge)
+  arm64_maximum=$(jq -er '.capacity.aws_arm64_container_build_maximum' "$capacity")
+  arm64_quota_per_node=$(jq -er '.capacity.aws_arm64_container_build_quota_per_node' "$capacity")
+  (( required_vcpu_quota += arm64_maximum * arm64_quota_per_node ))
+fi
 tmpdir=$(mktemp -d)
 trap 'rm -rf -- "$tmpdir"' EXIT
 
@@ -62,6 +83,16 @@ aws_json "$tmpdir/ami.json" ec2 describe-images \
   exit 1
 }
 
+if [[ "$arm64_enabled" == true ]]; then
+  aws_json "$tmpdir/arm64-ami.json" ec2 describe-images \
+    --owners amazon \
+    --filters Name=name,Values=amazon-eks-node-al2023-arm64-standard-1.35-v20260911 Name=state,Values=available
+  jq -e '.Images | length == 1 and .[0].Architecture == "arm64"' "$tmpdir/arm64-ami.json" >/dev/null || {
+    echo "pinned ARM64 AL2023 release 1.35.7-20260911 is unavailable" >&2
+    exit 1
+  }
+fi
+
 for zone in us-east-1a us-east-1b us-east-1c; do
   for instance_type in "${instance_types[@]}"; do
     output="$tmpdir/offering-${zone}-${instance_type}.json"
@@ -89,7 +120,7 @@ vcpu_quota=$(jq -er '.Quota.Value | floor' "$tmpdir/vcpu-quota.json")
 aws_json "$tmpdir/eip-quota.json" service-quotas get-service-quota --service-code ec2 --quota-code L-0263D0A3
 aws_json "$tmpdir/eips.json" ec2 describe-addresses
 aws_json "$tmpdir/vpcs.json" ec2 describe-vpcs
-state_root=$(git rev-parse --show-toplevel)/terraform/aws/runner-fleet
+state_root=$repo_root/terraform/aws/runner-fleet
 if ! terraform -chdir="$state_root" show -json >"$tmpdir/state.json" 2>"$tmpdir/state.err"; then
   sed -n '1,20p' "$tmpdir/state.err" >&2
   exit 1
@@ -112,9 +143,15 @@ if [[ $# -eq 1 ]]; then
     exit 1
   }
   jq -e . "$tmpdir/plan.json" >/dev/null
-  candidate_args=()
-  [[ "$candidate_enabled" == true ]] && candidate_args+=(--candidate-only)
-  scripts/aws-plan-preflight.py "${candidate_args[@]}" "$tmpdir/plan.json"
+  scope_args=()
+  if [[ "$shared_capacity" == true ]]; then
+    scope_args+=(--shared-capacity-only)
+  elif [[ "$arm64_enabled" == true ]]; then
+    scope_args+=(--arm64-container-build-only)
+  elif [[ "$candidate_enabled" == true ]]; then
+    scope_args+=(--candidate-only)
+  fi
+  scripts/aws-plan-preflight.py "${scope_args[@]}" "$tmpdir/plan.json"
 fi
 
 echo "AWS account, region, EKS, quota, address, VPC, and plan gates passed"

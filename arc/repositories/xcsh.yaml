@@ -8,7 +8,8 @@
       "runner_scale_set_name": "xcsh-socketless",
       "values": "arc/socketless-values.yaml",
       "min_runners": 0,
-      "max_runners": 10
+      "max_runners": 10,
+      "aws_max_runners": 16
     },
     {
       "profile": "container-build",
@@ -17,7 +18,8 @@
       "runner_scale_set_name": "xcsh-container-build",
       "values": "arc/container-build-values.yaml",
       "min_runners": 0,
-      "max_runners": 3
+      "max_runners": 3,
+      "aws_max_runners": 9
     },
     {
       "profile": "compute",
@@ -26,7 +28,8 @@
       "runner_scale_set_name": "xcsh-compute",
       "values": "arc/compute-values.yaml",
       "min_runners": 0,
-      "max_runners": 4
+      "max_runners": 4,
+      "aws_max_runners": 22
     },
     {
       "profile": "compute-16-vcpu-candidate",

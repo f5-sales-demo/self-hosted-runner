@@ -86,7 +86,7 @@ if [[ "$mode" == copy ]]; then
   [[ "$target" =~ $target_pattern && "${BASH_REMATCH[2]}" == "$repository" ]] || { echo "copy target must be the matching approved ACR or ECR repository" >&2; exit 2; }
   login_registry "${target%%/*}"
   tag="$target:approved-${digest:7:16}"
-  docker buildx imagetools create --tag "$tag" "$source_image" >/dev/null
+  docker buildx imagetools create --prefer-index=false --tag "$tag" "$source_image" >/dev/null
   mirror_image="$target@$digest"
 else
   [[ "$target" =~ $reference_pattern ]] || { echo "verify target must be an approved immutable digest" >&2; exit 2; }

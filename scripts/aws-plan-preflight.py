@@ -52,6 +52,17 @@ CANDIDATE_ADDRESS_PREFIXES = (
     "aws_autoscaling_group_tag.candidate_template_ephemeral_storage",
 )
 
+SHARED_CAPACITY_ADDRESSES = {
+    'aws_eks_node_group.runner["compute"]',
+    'aws_eks_node_group.runner["container_build"]',
+}
+ARM64_NODE_GROUP_ADDRESS = 'aws_eks_node_group.runner["container_build_arm64"]'
+ARM64_ADDRESS_PREFIXES = (
+    ARM64_NODE_GROUP_ADDRESS,
+    'aws_launch_template.node["container_build_arm64"]',
+    'aws_autoscaling_group_tag.runner_discovery["container_build_arm64:',
+)
+
 
 class PlanError(ValueError):
     pass
@@ -85,15 +96,49 @@ def walk(value):
             yield from walk(nested)
 
 
-def planned_resource_values(module):
-    for resource in module.get("resources", []):
-        yield resource.get("values", {})
+def planned_resources(module):
+    yield from module.get("resources", [])
     for child in module.get("child_modules", []):
-        yield from planned_resource_values(child)
+        yield from planned_resources(child)
+
+
+def node_group_maximum_only(change: dict) -> bool:
+    before, after = change.get("before"), change.get("after")
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        return False
+    if any(
+        value is True
+        for item in walk(change.get("after_unknown", {}))
+        for value in item.values()
+    ):
+        return False
+    previous, following = before.get("scaling_config"), after.get("scaling_config")
+    if not all(
+        isinstance(config, list) and len(config) == 1 and isinstance(config[0], dict)
+        for config in (previous, following)
+    ):
+        return False
+
+    old_maximum, new_maximum = previous[0].get("max_size"), following[0].get("max_size")
+    if (
+        type(old_maximum) is not int
+        or type(new_maximum) is not int
+        or min(old_maximum, new_maximum) < 1
+        or old_maximum == new_maximum
+    ):
+        return False
+
+    expected = {**before, "scaling_config": [{**previous[0], "max_size": new_maximum}]}
+    return expected == after
 
 
 def validate_plan(
-    plan: dict, *, allow_destroy: bool = False, candidate_only: bool = False
+    plan: dict,
+    *,
+    allow_destroy: bool = False,
+    candidate_only: bool = False,
+    arm64_container_build_only: bool = False,
+    shared_capacity_only: bool = False,
 ) -> None:
     provider_config = plan.get("configuration", {}).get("provider_config", {})
     provider_names = {
@@ -125,9 +170,35 @@ def validate_plan(
                 f"change is outside the AWS candidate node-group path: {address}"
             )
 
+        if shared_capacity_only and actions != ["no-op"] and not (
+            address in SHARED_CAPACITY_ADDRESSES
+            and resource_type == "aws_eks_node_group"
+            and actions == ["update"]
+            and node_group_maximum_only(change["change"])
+        ):
+            raise PlanError(f"change is outside the shared AWS pool maximum update: {address}")
+
+        if arm64_container_build_only and actions != ["no-op"]:
+            creation = actions == ["create"] and address.startswith(ARM64_ADDRESS_PREFIXES)
+            capacity_update = (
+                actions == ["update"]
+                and address == ARM64_NODE_GROUP_ADDRESS
+                and resource_type == "aws_eks_node_group"
+                and node_group_maximum_only(change["change"])
+            )
+            if not (creation or capacity_update):
+                raise PlanError(
+                    f"change is outside the ARM64 pool creation or maximum update: {address}"
+                )
+
     root_module = plan.get("planned_values", {}).get("root_module", {})
-    for values in planned_resource_values(root_module):
-        for item in walk(values):
+    for resource in planned_resources(root_module):
+        expected_ami = (
+            "AL2023_ARM_64_STANDARD"
+            if resource.get("address") == ARM64_NODE_GROUP_ADDRESS
+            else "AL2023_x86_64_STANDARD"
+        )
+        for item in walk(resource.get("values", {})):
             if (
                 item.get("map_public_ip_on_launch") is True
                 or item.get("associate_public_ip_address") is True
@@ -137,7 +208,7 @@ def validate_plan(
                 raise PlanError("the EKS public API cannot be open to the Internet")
             if item.get("capacity_type") == "SPOT":
                 raise PlanError("Spot node capacity is forbidden")
-            if "ami_type" in item and item["ami_type"] != "AL2023_x86_64_STANDARD":
+            if "ami_type" in item and item["ami_type"] != expected_ami:
                 raise PlanError("node groups must use pinned AL2023 images")
             if (
                 "release_version" in item
@@ -160,13 +231,18 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("plan_json", type=Path)
     parser.add_argument("--allow-destroy", action="store_true")
-    parser.add_argument("--candidate-only", action="store_true")
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument("--candidate-only", action="store_true")
+    scope.add_argument("--arm64-container-build-only", action="store_true")
+    scope.add_argument("--shared-capacity-only", action="store_true")
     args = parser.parse_args(argv)
     try:
         validate_plan(
             strict_json(args.plan_json),
             allow_destroy=args.allow_destroy,
             candidate_only=args.candidate_only,
+            arm64_container_build_only=args.arm64_container_build_only,
+            shared_capacity_only=args.shared_capacity_only,
         )
     except PlanError as exc:
         print(f"AWS plan rejected: {exc}", file=sys.stderr)

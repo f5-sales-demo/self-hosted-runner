@@ -22,20 +22,20 @@ class RunnerPlatformContractTests(unittest.TestCase):
         self.assertEqual(652, all_pools)
         self.assertEqual(615, contract["capacity"]["initial_quota_floor"])
         self.assertEqual(1, contract["capacity"]["aws_compute_minimum"])
-        self.assertEqual(7, contract["capacity"]["aws_compute_maximum"])
-        self.assertEqual(10, contract["capacity"]["aws_container_build_maximum"])
+        self.assertEqual(26, contract["capacity"]["aws_compute_maximum"])
+        self.assertEqual(14, contract["capacity"]["aws_container_build_maximum"])
         self.assertEqual(
             5,
             pools["container_build"]["maximum"],
             "Azure build capacity stays unchanged",
         )
-        self.assertEqual(540, contract["capacity"]["aws_initial_maximum_vcpus"])
-        self.assertEqual(675, contract["capacity"]["aws_initial_quota_floor"])
-        self.assertEqual(572, contract["capacity"]["aws_candidate_maximum_vcpus"])
-        self.assertEqual(715, contract["capacity"]["aws_candidate_quota_floor"])
+        self.assertEqual(908, contract["capacity"]["aws_initial_maximum_vcpus"])
+        self.assertEqual(1160, contract["capacity"]["aws_initial_quota_floor"])
+        self.assertEqual(940, contract["capacity"]["aws_candidate_maximum_vcpus"])
+        self.assertEqual(1200, contract["capacity"]["aws_candidate_quota_floor"])
         self.assertEqual(815, contract["capacity"]["density_enabled_quota_floor"])
-        self.assertEqual(700, contract["capacity"]["aws_density_enabled_maximum_vcpus"])
-        self.assertEqual(875, contract["capacity"]["aws_density_enabled_quota_floor"])
+        self.assertEqual(1068, contract["capacity"]["aws_density_enabled_maximum_vcpus"])
+        self.assertEqual(1335, contract["capacity"]["aws_density_enabled_quota_floor"])
         aws_initial = sum(
             (
                 contract["capacity"]["aws_compute_maximum"]
@@ -48,16 +48,16 @@ class RunnerPlatformContractTests(unittest.TestCase):
             for name, pool in pools.items()
             if pool["enabled"]
         )
-        self.assertEqual(540, aws_initial)
+        self.assertEqual(908, aws_initial)
         self.assertEqual(
-            572, aws_initial + pools["compute_32_vcpu_density_candidate"]["vcpus"]
+            940, aws_initial + pools["compute_32_vcpu_density_candidate"]["vcpus"]
         )
         self.assertEqual(
-            700,
+            1068,
             aws_initial + 5 * pools["compute_32_vcpu_density_candidate"]["vcpus"],
         )
-        self.assertEqual(675, math.ceil(aws_initial / 0.8))
-        self.assertEqual(715, math.ceil((aws_initial + 32) / 0.8))
+        self.assertLessEqual(math.ceil((aws_initial + 19) / 0.8), 1160)
+        self.assertLessEqual(math.ceil((aws_initial + 32 + 19) / 0.8), 1200)
         self.assertEqual(
             9,
             pools["compute"]["maximum"],
